@@ -25,6 +25,15 @@ const ICON_PATH = path.join(__dirname, '..', 'build', 'icon.png');
 // desktop-entry cache freshly rebuilt.
 if (process.platform === 'linux') {
   app.setDesktopName('claude-lingui.desktop');
+  // Electron's native-Wayland Ozone backend never populates the systray's
+  // IconPixmap D-Bus property — confirmed via `busctl --user call ...
+  // org.freedesktop.DBus.Properties GetAll` on a KDE Plasma/Wayland session:
+  // the tray item registers, its tooltip and menu work, but IconPixmap is
+  // entirely absent from the property set, so the tray icon renders blank
+  // (empty reserved space, name still shows on hover). Forcing XWayland
+  // restores it — same workaround most other Electron apps rely on for
+  // Linux tray icons.
+  app.commandLine.appendSwitch('ozone-platform-hint', 'x11');
 }
 
 /** @type {Set<BrowserWindow>} every open app window — sessions are shared across all of them. */

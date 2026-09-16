@@ -428,6 +428,28 @@ ipcMain.handle('fs:write-claude-md', (_evt, { cwd, text }) => {
   }
 });
 
+// Undoes one past Edit tool call by swapping its new_string back to
+// old_string — the same anchor-text approach the Edit tool itself uses, just
+// run in reverse. Fails loudly (rather than guessing) if the file has since
+// changed enough that new_string no longer appears exactly once.
+ipcMain.handle('fs:revert-edit', (_evt, { filePath, oldString, newString }) => {
+  try {
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const firstIdx = content.indexOf(newString);
+    if (firstIdx === -1) {
+      return { ok: false, error: 'That text is no longer in the file — it may have changed since this edit.' };
+    }
+    if (content.indexOf(newString, firstIdx + 1) !== -1) {
+      return { ok: false, error: 'That text now appears more than once in the file — revert manually to avoid touching the wrong spot.' };
+    }
+    const reverted = content.slice(0, firstIdx) + oldString + content.slice(firstIdx + newString.length);
+    fs.writeFileSync(filePath, reverted, 'utf-8');
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+});
+
 ipcMain.handle('dialog:export-chat', async (evt, { defaultName, markdown }) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
   const result = await dialog.showSaveDialog(win, {

@@ -134,6 +134,7 @@ contextBridge.exposeInMainWorld('lingui', {
   listFiles: (root) => ipcRenderer.invoke('fs:list-files', root),
   readClaudeMd: (cwd) => ipcRenderer.invoke('fs:read-claude-md', cwd),
   writeClaudeMd: (cwd, text) => ipcRenderer.invoke('fs:write-claude-md', { cwd, text }),
+  revertEdit: (filePath, oldString, newString) => ipcRenderer.invoke('fs:revert-edit', { filePath, oldString, newString }),
   exportChat: (defaultName, markdown) => ipcRenderer.invoke('dialog:export-chat', { defaultName, markdown }),
 
   // --- Tools panel: MCP servers, plugins, machine-wide agents, past sessions ---

@@ -74,6 +74,10 @@ class ClaudeSession extends EventEmitter {
     }
     if (this.opts.resumeSessionId) {
       args.push('--resume', this.opts.resumeSessionId);
+      // One-shot: branching a chat resumes the parent's transcript under a
+      // brand-new session id instead of continuing the parent's own, so the
+      // two chats don't clobber each other's history from here on.
+      if (this.opts.fork) args.push('--fork-session');
     }
 
     // Real interactive approval — including plan-mode's Exit Plan Mode

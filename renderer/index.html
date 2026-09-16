@@ -160,6 +160,9 @@
             <button class="icon-btn" id="pinChatBtn" title="Pin chat" aria-label="Pin chat">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M14.5 3l6.5 6.5-3 3 -1 5-2-2-5 5-1-1 5-5-2-2 5-1 3-3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
             </button>
+            <button class="icon-btn" id="branchChatBtn" title="Branch this chat" aria-label="Branch this chat" disabled>
+              <svg viewBox="0 0 24 24" width="16" height="16"><circle cx="6" cy="5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="19" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="18" cy="12" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 7.2V19M6 7.2a6 6 0 0 0 6 5.8h3.8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+            </button>
             <button class="icon-btn" id="claudeMdBtn" title="Edit this project's CLAUDE.md" aria-label="Edit CLAUDE.md">
               <svg viewBox="0 0 24 24" width="16" height="16"><path d="M5 4h9l5 5v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 4v5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
             </button>
@@ -196,6 +199,16 @@
         </div>
 
         <p class="cloud-notice" id="cloudNotice" hidden>☁ This sends messages to a cloud session — replies appear on claude.ai/code or the mobile app, not in this window.</p>
+
+        <div class="context-warning" id="contextWarningBanner" hidden>
+          <span id="contextWarningText"></span>
+          <div class="context-warning-actions">
+            <button type="button" class="context-warning-btn" id="contextWarningHandoffBtn">Generate handoff &amp; start fresh</button>
+            <button type="button" class="icon-btn" id="contextWarningDismissBtn" aria-label="Dismiss">
+              <svg viewBox="0 0 24 24" width="14" height="14"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </div>
 
         <div class="attachment-strip" id="composerAttachStrip" hidden></div>
         <div class="composer-anchor">
@@ -282,6 +295,7 @@
         <button type="button" class="modal-tab active" data-tab="agents">Agents</button>
         <button type="button" class="modal-tab" data-tab="sessions">Sessions</button>
         <button type="button" class="modal-tab" data-tab="terminal">Terminal</button>
+        <button type="button" class="modal-tab" data-tab="changes">Changes</button>
         <button type="button" class="modal-tab" data-tab="mcp">MCP</button>
         <button type="button" class="modal-tab" data-tab="plugins">Plugins</button>
         <button type="button" class="modal-tab" data-tab="cost">Cost</button>
@@ -312,6 +326,10 @@
             <button type="button" class="new-chat-btn" id="terminalOpenBtn" style="flex:1; margin:0;">Open interactive session</button>
             <button type="button" class="new-chat-btn" id="terminalRemoteBtn" style="flex:1; margin:0;">Open with Remote Control</button>
           </div>
+        </div>
+        <div class="tools-pane" id="toolsPane-changes" hidden>
+          <p class="field-hint">Every file edit this chat has made, most recent first. Revert undoes one edit by swapping its text back — it fails safely if the file has changed too much since.</p>
+          <div id="changesList"></div>
         </div>
         <div class="tools-pane" id="toolsPane-mcp" hidden>
           <p class="field-hint" id="mcpListText">Loading…</p>

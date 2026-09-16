@@ -18,6 +18,8 @@
   --accent-contrast: #fff8f4;
   --danger: #c0432c;
   --success: #4c8c5b;
+  --warning: #96690f;
+  --warning-soft: #f5ecd6;
   --code-bg: #f4efe6;
   --shadow-sm: 0 1px 2px rgba(30, 24, 18, 0.06);
   --shadow-md: 0 6px 24px rgba(30, 24, 18, 0.10);
@@ -47,6 +49,8 @@
     --accent-contrast: #1c1a17;
     --danger: #e06a53;
     --success: #7cbf8a;
+    --warning: #e3b34c;
+    --warning-soft: #3d3319;
     --code-bg: #211e1a;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
     --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.45);
@@ -147,6 +151,8 @@ textarea { font-family: inherit; }
   cursor: pointer;
 }
 .icon-btn:hover { background: var(--bg-hover); color: var(--text); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.icon-btn:disabled:hover { background: transparent; color: var(--text-muted); }
 
 .new-chat-btn {
   -webkit-app-region: no-drag;
@@ -647,6 +653,21 @@ textarea { font-family: inherit; }
   font-size: 11.5px; color: var(--text-faint); text-align: center;
 }
 
+.context-warning {
+  max-width: 780px; margin: 0 auto 10px; padding: 9px 12px 9px 16px;
+  border-radius: var(--radius-sm); border: 1px solid var(--warning);
+  background: var(--warning-soft); color: var(--warning);
+  font-size: 12.5px; display: flex; align-items: center; gap: 10px;
+}
+.context-warning-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex-shrink: 0; }
+.context-warning-btn {
+  padding: 5px 12px; border-radius: 999px; border: 1px solid currentColor;
+  background: transparent; color: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+  white-space: nowrap;
+}
+.context-warning-btn:hover { background: var(--bg-hover); }
+.context-warning .icon-btn:hover { background: var(--bg-hover); color: inherit; }
+
 /* Attachments — pending-send strip (welcome + composer) and in-message chips */
 .attachment-strip {
   max-width: 780px; width: 100%; margin: 0 auto; padding: 0 24px 8px;
@@ -827,6 +848,16 @@ textarea { font-family: inherit; }
 .tool-list-item-actions button.danger:hover { border-color: var(--danger); color: var(--danger); }
 .empty-hint { color: var(--text-faint); font-size: 12.5px; padding: 6px 2px; }
 
+.change-item {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft); margin-bottom: 8px;
+}
+.change-item:last-child { margin-bottom: 0; }
+.change-item-header { display: flex; align-items: center; gap: 10px; }
+.change-item-header .tool-list-item-main { flex: 1; min-width: 0; }
+.change-item .tool-diff { max-height: 220px; }
+
 .cost-row {
   display: flex; justify-content: space-between; align-items: center;
   padding: 8px 2px; border-bottom: 1px solid var(--border-soft); font-size: 13px;
@@ -835,6 +866,10 @@ textarea { font-family: inherit; }
 .cost-row .amount { font-family: var(--font-mono); color: var(--text-muted); }
 .cost-total { font-weight: 700; font-size: 15px; }
 .cost-total .amount { color: var(--text); }
+.cost-group-header { font-weight: 600; margin-top: 6px; }
+.cost-group-header .amount { color: var(--text); }
+.cost-row-indent { padding-left: 14px; }
+.cost-row-indent .amount { color: var(--text-faint); }
 
 .color-swatch-row { display: flex; gap: 10px; margin-top: 4px; }
 .color-swatch {

@@ -757,6 +757,8 @@ async function openChat(chatId) {
   clearAttachments(composerAttachCtx);
   closeFindBar();
   updatePinButton(chat);
+  updateBranchButton(chat);
+  updateContextWarningBanner(chat);
   renderChatFull(chat);
   updateStatusBar(chat);
   updateComposerBusyState(chat);
@@ -1206,11 +1208,18 @@ async function dispatchUserMessage(chatId, text, attachments) {
   scheduleSave(chatId);
   refreshSidebarList();
 
+  // One-shot: only the very first send after branching needs to fork the
+  // resumed session into a new id — later sends in this same chat just
+  // continue that (by-then-alive) process normally.
+  const fork = chat.forkSession || undefined;
+  chat.forkSession = false;
+
   const res = await window.lingui.sendMessage(chatId, text, {
     cwd: chat.cwd,
     model: chat.model,
     permissionMode: chat.permissionMode,
     resumeSessionId: chat.sessionId || undefined,
+    fork,
     cloudTarget: chat.mode === 'cloud' ? chat.cloudTarget || chat.sessionId : undefined,
     attachments: atts.length ? atts.map(attachmentForIpc) : undefined,
   });
@@ -1336,6 +1345,10 @@ function handleSessionEvent(localId, evt) {
       if (evt.total_cost_usd != null) chat.totalCostUsd = evt.total_cost_usd;
       if (evt.subtype && evt.subtype !== 'success') {
         showBannerIfActive(chat, `Claude stopped: ${evt.subtype}${evt.result ? ' — ' + evt.result : ''}`, true, () => resendLastMessage(chat.id));
+      }
+      if (chat.pendingHandoff) {
+        chat.pendingHandoff = false;
+        if (!evt.subtype || evt.subtype === 'success') startFreshChatAfterHandoff(chat);
       }
       chat.updatedAt = Date.now();
       if (chat.id === activeChatId) {
@@ -1479,6 +1492,7 @@ function handleStreamEvent(chat, event) {
  * events did arrive, this is a deliberate no-op — see the note above.
  */
 function finalizeAssistantMessage(chat, message) {
+  updateContextUsage(chat, message);
   const turn = turnMapFor(chat);
   if (turn.sawBlock) return;
   if (!message || !Array.isArray(message.content)) return;
@@ -1509,6 +1523,67 @@ function finalizeAssistantMessage(chat, message) {
 
   chat.updatedAt = Date.now();
   scheduleSave(chat.id);
+}
+
+// ===========================================================================
+// Context-window usage warning + "generate handoff, start fresh" flow
+// ===========================================================================
+
+// Standard window for current Sonnet/Opus/Haiku models. Not read from the
+// CLI (it doesn't report the model's limit), so this is a fixed estimate —
+// good enough to warn well before things actually degrade.
+const CONTEXT_WINDOW_TOKENS = 200000;
+const CONTEXT_WARNING_RATIO = 0.75;
+
+/** Chat ids where the user dismissed the warning this run — resets on relaunch. */
+const dismissedContextWarnings = new Set();
+
+/** Each assistant message reports usage for the request that produced it — input_tokens plus
+ * both cache fields together approximate the full context sent, which only grows turn over turn. */
+function updateContextUsage(chat, message) {
+  const usage = message && message.usage;
+  if (!usage) return;
+  const total = (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0);
+  if (total > 0) chat.contextTokens = total;
+  if (chat.id === activeChatId) updateContextWarningBanner(chat);
+}
+
+function updateContextWarningBanner(chat) {
+  const banner = document.getElementById('contextWarningBanner');
+  const tokens = chat && chat.contextTokens;
+  const ratio = tokens ? tokens / CONTEXT_WINDOW_TOKENS : 0;
+  const show = !!chat && chat.mode !== 'cloud' && ratio >= CONTEXT_WARNING_RATIO && !dismissedContextWarnings.has(chat.id);
+  banner.hidden = !show;
+  if (!show) return;
+  const pct = Math.min(100, Math.round(ratio * 100));
+  document.getElementById('contextWarningText').textContent =
+    `This chat is using ~${pct}% of the context window (${Math.round(tokens / 1000)}k of ${Math.round(CONTEXT_WINDOW_TOKENS / 1000)}k tokens) — responses may slow down and cost more from here.`;
+}
+
+async function generateHandoffAndStartFresh(chat) {
+  if (!chat || chat.busy || chat.mode === 'cloud') return;
+  dismissedContextWarnings.add(chat.id);
+  updateContextWarningBanner(chat);
+  chat.pendingHandoff = true;
+  const prompt =
+    'This conversation is getting long. Before we continue, write a comprehensive, detailed handoff ' +
+    `document to "${chat.cwd}/takeover.md" (create it, or overwrite it if it already exists) so a fresh ` +
+    "Claude Code session can pick up exactly where we left off: project overview, key decisions and the " +
+    "reasoning behind them, current state, what's done vs. still pending, gotchas or workarounds " +
+    'discovered, and clear next steps. Use the Write tool.';
+  await dispatchUserMessage(chat.id, prompt, []);
+}
+
+async function startFreshChatAfterHandoff(oldChat) {
+  const newChat = createChat({ cwd: oldChat.cwd, model: oldChat.model, permissionMode: oldChat.permissionMode });
+  newChat.title = 'Continuing: ' + (oldChat.title || 'chat');
+  await window.lingui.upsertChat(newChat);
+  await openChat(newChat.id);
+  const ta = document.getElementById('composerTextarea');
+  ta.value = 'Read takeover.md and continue from where we left off.';
+  autoResize(ta);
+  ta.focus();
+  refreshSidebarList();
 }
 
 function applyToolResults(chat, message) {
@@ -1925,6 +2000,75 @@ async function loadSessionsTab() {
   }
 }
 
+/** Edit tool calls carry their own before/after text (old_string/new_string), so the list of
+ * changes for a chat is just a filter over its existing blocks — nothing new to track or persist. */
+async function loadChangesTab() {
+  const container = document.getElementById('changesList');
+  container.innerHTML = '';
+  const chat = chats.get(activeChatId);
+  if (!chat) {
+    container.appendChild(el('p', 'empty-hint', 'Open a chat first.'));
+    return;
+  }
+  const edits = (chat.blocks || []).filter(
+    (b) =>
+      b.kind === 'tool' &&
+      b.status === 'done' &&
+      b.name === 'Edit' &&
+      b.input &&
+      typeof b.input.file_path === 'string' &&
+      typeof b.input.old_string === 'string' &&
+      typeof b.input.new_string === 'string'
+  );
+  if (!edits.length) {
+    container.appendChild(el('p', 'empty-hint', 'No file edits in this chat yet.'));
+    return;
+  }
+  for (const block of edits.slice().reverse()) container.appendChild(renderChangeItem(chat, block));
+}
+
+function renderChangeItem(chat, block) {
+  const item = el('div', 'change-item');
+  const header = el('div', 'change-item-header');
+  const main = el('div', 'tool-list-item-main');
+  main.appendChild(el('div', 'tool-list-item-title', baseName(block.input.file_path)));
+  main.appendChild(el('div', 'tool-list-item-sub', block.input.file_path));
+  header.appendChild(main);
+
+  const actionsEl = el('div', 'tool-list-item-actions');
+  const openBtn = el('button', '', 'Open');
+  openBtn.type = 'button';
+  openBtn.addEventListener('click', () => window.lingui.openPath(block.input.file_path));
+  actionsEl.appendChild(openBtn);
+
+  const revertBtn = el('button', 'danger', block.reverted ? 'Reverted ✓' : 'Revert');
+  revertBtn.type = 'button';
+  revertBtn.disabled = !!block.reverted;
+  revertBtn.addEventListener('click', async () => {
+    revertBtn.disabled = true;
+    revertBtn.textContent = 'Reverting…';
+    const res = await window.lingui.revertEdit(block.input.file_path, block.input.old_string, block.input.new_string);
+    if (res.ok) {
+      block.reverted = true;
+      revertBtn.textContent = 'Reverted ✓';
+      scheduleSave(chat.id);
+    } else {
+      revertBtn.disabled = false;
+      revertBtn.textContent = 'Revert';
+      alert(res.error || "Couldn't revert this edit.");
+    }
+  });
+  actionsEl.appendChild(revertBtn);
+  header.appendChild(actionsEl);
+  item.appendChild(header);
+
+  const diffEl = el('div', 'tool-diff');
+  renderDiffInto(diffEl, block.input.old_string, block.input.new_string);
+  item.appendChild(diffEl);
+
+  return item;
+}
+
 async function loadMcpTab() {
   const textEl = document.getElementById('mcpListText');
   textEl.textContent = 'Loading…';
@@ -1975,18 +2119,41 @@ async function loadCostTab() {
   // to it so history isn't blank.
   const costOf = (c) => (c.totalCostUsd != null ? c.totalCostUsd : c.lastStatus && c.lastStatus.cost != null ? parseFloat(c.lastStatus.cost) : null);
   const withCost = chatsList.map((c) => ({ c, cost: costOf(c) })).filter(({ cost }) => cost != null && !Number.isNaN(cost));
-  withCost.sort((a, b) => b.cost - a.cost);
   if (!withCost.length) {
     container.appendChild(el('p', 'empty-hint', 'No cost data yet — it fills in as chats run turns.'));
     return;
   }
+
+  // Grouped by project so spend is easy to attribute — sorted by group total
+  // (biggest spender first), not by any single chat's cost.
+  const groups = new Map();
+  for (const entry of withCost) {
+    const c = entry.c;
+    const key = c.mode === 'cloud' ? '__cloud__' : c.cwd || '__none__';
+    if (!groups.has(key)) {
+      const label = c.mode === 'cloud' ? '☁ Cloud sessions' : c.cwd ? baseName(c.cwd) : 'No project';
+      groups.set(key, { label, total: 0, items: [] });
+    }
+    const group = groups.get(key);
+    group.total += entry.cost;
+    group.items.push(entry);
+  }
+  const groupList = Array.from(groups.values()).sort((a, b) => b.total - a.total);
+
   let total = 0;
-  for (const { c, cost } of withCost) {
-    total += cost;
-    const row = el('div', 'cost-row');
-    row.appendChild(el('span', null, c.title || 'New chat'));
-    row.appendChild(el('span', 'amount', `$${cost.toFixed(4)}`));
-    container.appendChild(row);
+  for (const group of groupList) {
+    total += group.total;
+    group.items.sort((a, b) => b.cost - a.cost);
+    const header = el('div', 'cost-row cost-group-header');
+    header.appendChild(el('span', null, group.label));
+    header.appendChild(el('span', 'amount', `$${group.total.toFixed(4)}`));
+    container.appendChild(header);
+    for (const { c, cost } of group.items) {
+      const row = el('div', 'cost-row cost-row-indent');
+      row.appendChild(el('span', null, c.title || 'New chat'));
+      row.appendChild(el('span', 'amount', `$${cost.toFixed(4)}`));
+      container.appendChild(row);
+    }
   }
   const totalRow = el('div', 'cost-row cost-total');
   totalRow.appendChild(el('span', null, `Total across ${withCost.length} chat${withCost.length === 1 ? '' : 's'}`));
@@ -2016,6 +2183,7 @@ const TOOLS_TAB_LOADERS = {
   agents: loadAgentsTab,
   sessions: loadSessionsTab,
   terminal: loadTerminalTab,
+  changes: loadChangesTab,
   mcp: loadMcpTab,
   plugins: loadPluginsTab,
   cost: loadCostTab,
@@ -2438,6 +2606,30 @@ function updatePinButton(chat) {
   btn.title = chat && chat.pinned ? 'Unpin chat' : 'Pin chat';
 }
 
+function updateBranchButton(chat) {
+  const btn = document.getElementById('branchChatBtn');
+  const canBranch = !!chat && chat.mode !== 'cloud' && !!chat.sessionId;
+  btn.disabled = !canBranch;
+  btn.title = canBranch
+    ? 'Branch this chat — continue independently from here without changing the original'
+    : 'Send at least one message before this chat can be branched';
+}
+
+/** Duplicates the chat's transcript into a new chat that continues from here — via
+ * --fork-session, so its future messages land under a new session id instead of the
+ * original's, and the two threads can diverge without either overwriting the other. */
+async function branchActiveChat() {
+  const chat = chats.get(activeChatId);
+  if (!chat || chat.mode === 'cloud' || !chat.sessionId) return;
+  const newChat = createChat({ cwd: chat.cwd, model: chat.model, permissionMode: chat.permissionMode });
+  newChat.title = (chat.title || 'New chat') + ' (branch)';
+  newChat.sessionId = chat.sessionId;
+  newChat.forkSession = true;
+  newChat.blocks = structuredClone(chat.blocks);
+  await window.lingui.upsertChat(newChat);
+  await openChat(newChat.id);
+}
+
 // ===========================================================================
 // Settings tab: launch on login, update check
 // ===========================================================================
@@ -2805,12 +2997,25 @@ async function init() {
   wireFindBar();
   document.getElementById('lightboxOverlay').addEventListener('click', closeLightbox);
 
-  // Chat topbar: pin, new window
+  // Chat topbar: pin, branch, new window
   document.getElementById('pinChatBtn').addEventListener('click', () => {
     const chat = chats.get(activeChatId);
     if (chat) togglePinChat(chat);
   });
+  document.getElementById('branchChatBtn').addEventListener('click', branchActiveChat);
   document.getElementById('newWindowBtn').addEventListener('click', () => window.lingui.newWindow());
+
+  // Context-window warning banner
+  document.getElementById('contextWarningHandoffBtn').addEventListener('click', () => {
+    const chat = chats.get(activeChatId);
+    if (chat) generateHandoffAndStartFresh(chat);
+  });
+  document.getElementById('contextWarningDismissBtn').addEventListener('click', () => {
+    const chat = chats.get(activeChatId);
+    if (!chat) return;
+    dismissedContextWarnings.add(chat.id);
+    updateContextWarningBanner(chat);
+  });
 
   // Settings tab: launch on login, update check
   document.getElementById('loginItemCheckbox').addEventListener('change', (e) => {

@@ -130,6 +130,9 @@
                 <svg viewBox="0 0 24 24" width="17" height="17"><path d="M21 11.5V17a4 4 0 0 1-4 4H8.5A5.5 5.5 0 0 1 3 15.5v-8A4.5 4.5 0 0 1 7.5 3a4.5 4.5 0 0 1 4.5 4.5V16a2.5 2.5 0 0 1-5 0V8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
               <input type="file" id="welcomeFileInput" multiple hidden accept="image/*,application/pdf,.txt,.md,.json,.csv,.py,.js,.ts,.tsx,.jsx,.log,.yaml,.yml,.html,.css,.sh" />
+              <button type="button" class="icon-btn attach-btn" id="welcomeScreenshotBtn" title="Capture a screen region" aria-label="Capture a screen region">
+                <svg viewBox="0 0 24 24" width="17" height="17"><path d="M4 8a2 2 0 0 1 2-2h1.2l.9-1.4A1.5 1.5 0 0 1 9.4 4h5.2a1.5 1.5 0 0 1 1.3.7l.9 1.3H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+              </button>
               <textarea id="welcomeTextarea" rows="1" placeholder="Ask Claude to do something… (@ to mention a file, / for commands)"></textarea>
               <button type="submit" class="send-btn" id="welcomeSendBtn" title="Send" aria-label="Send">
                 <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -220,6 +223,9 @@
               <svg viewBox="0 0 24 24" width="17" height="17"><path d="M21 11.5V17a4 4 0 0 1-4 4H8.5A5.5 5.5 0 0 1 3 15.5v-8A4.5 4.5 0 0 1 7.5 3a4.5 4.5 0 0 1 4.5 4.5V16a2.5 2.5 0 0 1-5 0V8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
             <input type="file" id="composerFileInput" multiple hidden accept="image/*,application/pdf,.txt,.md,.json,.csv,.py,.js,.ts,.tsx,.jsx,.log,.yaml,.yml,.html,.css,.sh" />
+            <button type="button" class="icon-btn attach-btn" id="composerScreenshotBtn" title="Capture a screen region" aria-label="Capture a screen region">
+              <svg viewBox="0 0 24 24" width="17" height="17"><path d="M4 8a2 2 0 0 1 2-2h1.2l.9-1.4A1.5 1.5 0 0 1 9.4 4h5.2a1.5 1.5 0 0 1 1.3.7l.9 1.3H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+            </button>
             <button type="button" class="stop-btn" id="stopBtn" hidden>
               <svg viewBox="0 0 24 24" width="14" height="14"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>
               Stop
@@ -362,6 +368,22 @@
               <button type="button" class="new-chat-btn" id="hotkeySaveBtn" style="flex:0 0 auto; margin:0; width:auto;">Save</button>
             </div>
             <p class="field-hint" id="hotkeyStatus"></p>
+          </div>
+          <div class="field" style="margin-top:14px;">
+            <span class="field-label">Screenshot region hotkey</span>
+            <div class="field-row">
+              <input type="text" class="text-input" id="screenshotHotkeyInput" placeholder="Control+Shift+S" autocomplete="off" style="flex:1" />
+              <button type="button" class="new-chat-btn" id="screenshotHotkeySaveBtn" style="flex:0 0 auto; margin:0; width:auto;">Save</button>
+            </div>
+            <p class="field-hint" id="screenshotHotkeyStatus"></p>
+          </div>
+          <div class="field" style="margin-top:14px;">
+            <span class="field-label">Quick-capture prompt bar hotkey</span>
+            <div class="field-row">
+              <input type="text" class="text-input" id="quickCaptureHotkeyInput" placeholder="Control+Alt+K" autocomplete="off" style="flex:1" />
+              <button type="button" class="new-chat-btn" id="quickCaptureHotkeySaveBtn" style="flex:0 0 auto; margin:0; width:auto;">Save</button>
+            </div>
+            <p class="field-hint" id="quickCaptureHotkeyStatus"></p>
           </div>
           <div class="field" style="margin-top:14px;">
             <label class="checkbox-row">

@@ -73,9 +73,9 @@ class TrayManager {
 }
 
 /** Fires a native notification (no-op, quietly, on platforms/environments without notification support). */
-function notify({ title, body, onClick }) {
+function notify({ title, body, icon, onClick }) {
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title, body, icon: undefined });
+  const n = new Notification({ title, body, icon });
   if (onClick) n.on('click', onClick);
   n.show();
 }

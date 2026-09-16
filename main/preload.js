@@ -130,6 +130,30 @@ contextBridge.exposeInMainWorld('lingui', {
     return () => ipcRenderer.removeListener('tray:new-chat', listener);
   },
 
+  // --- Screen-region screenshot capture ---
+  captureScreenshot: () => ipcRenderer.invoke('screenshot:capture'),
+  setScreenshotHotkey: (accelerator) => ipcRenderer.invoke('screenshot:set-hotkey', accelerator),
+  onScreenshotCaptured: (cb) => {
+    const listener = (_evt, dataUrl) => cb(dataUrl);
+    ipcRenderer.on('screenshot:captured', listener);
+    return () => ipcRenderer.removeListener('screenshot:captured', listener);
+  },
+
+  // --- Global quick-capture prompt bar ---
+  setQuickCaptureHotkey: (accelerator) => ipcRenderer.invoke('quickcapture:set-hotkey', accelerator),
+  onQuickCaptureRun: (cb) => {
+    const listener = (_evt, text) => cb(text);
+    ipcRenderer.on('quickcapture:run', listener);
+    return () => ipcRenderer.removeListener('quickcapture:run', listener);
+  },
+
+  // --- Focus a specific chat (e.g. from clicking a "turn finished" notification) ---
+  onChatFocusRequest: (cb) => {
+    const listener = (_evt, localId) => cb(localId);
+    ipcRenderer.on('chat:focus-request', listener);
+    return () => ipcRenderer.removeListener('chat:focus-request', listener);
+  },
+
   // --- @-mention file listing, CLAUDE.md editor, chat export ---
   listFiles: (root) => ipcRenderer.invoke('fs:list-files', root),
   readClaudeMd: (cwd) => ipcRenderer.invoke('fs:read-claude-md', cwd),

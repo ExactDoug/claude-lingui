@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, globalShortcut } = require('electron');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -11,6 +11,8 @@ const { AuthManager } = require('./authManager');
 const { TrayManager, notify, DEFAULT_ACCELERATOR } = require('./trayManager');
 const cliTools = require('./cliTools');
 const { PtyManager } = require('./ptyManager');
+const { captureRegion, DEFAULT_SCREENSHOT_ACCELERATOR } = require('./screenshotCapture');
+const { showQuickCapture, hideQuickCapture, DEFAULT_QUICKCAPTURE_ACCELERATOR } = require('./quickCapture');
 
 const ICON_PATH = path.join(__dirname, '..', 'build', 'icon.png');
 
@@ -167,6 +169,8 @@ app.whenReady().then(() => {
   tray.init();
   const settings = store.getSettings();
   if (settings.trayHotkey !== null) tray.setHotkey(settings.trayHotkey || DEFAULT_ACCELERATOR);
+  if (settings.screenshotHotkey !== null) registerScreenshotHotkey(settings.screenshotHotkey || DEFAULT_SCREENSHOT_ACCELERATOR);
+  if (settings.quickCaptureHotkey !== null) registerQuickCaptureHotkey(settings.quickCaptureHotkey || DEFAULT_QUICKCAPTURE_ACCELERATOR);
 
   app.on('activate', () => {
     if (windows.size === 0) createWindow({ isPrimary: true });
@@ -329,7 +333,11 @@ ipcMain.handle('session:send', (_evt, { localId, text, opts }) => {
           notify({
             title: isError ? `${label} — stopped` : `${label} — done`,
             body: isError ? evt.subtype : evt.result ? String(evt.result).slice(0, 200) : 'Turn complete.',
-            onClick: () => tray && tray.showWindow(),
+            icon: ICON_PATH,
+            onClick: () => {
+              tray && tray.showWindow();
+              broadcast('chat:focus-request', localId);
+            },
           });
         }
       },
@@ -343,7 +351,11 @@ ipcMain.handle('session:send', (_evt, { localId, text, opts }) => {
           notify({
             title: `${label} — needs your OK`,
             body: `Wants to use ${req.toolName}`,
-            onClick: () => tray && tray.showWindow(),
+            icon: ICON_PATH,
+            onClick: () => {
+              tray && tray.showWindow();
+              broadcast('chat:focus-request', localId);
+            },
           });
         }
       },
@@ -378,6 +390,81 @@ ipcMain.handle('tray:set-hotkey', (_evt, accelerator) => {
   store.setSettings({ trayHotkey: accelerator || null });
   return tray ? tray.setHotkey(accelerator) : { ok: true };
 });
+
+// ---------------------------------------------------------------------------
+// Screen-region screenshot capture
+// ---------------------------------------------------------------------------
+
+let screenshotAccelerator = null;
+
+function registerScreenshotHotkey(accelerator) {
+  if (screenshotAccelerator) {
+    globalShortcut.unregister(screenshotAccelerator);
+    screenshotAccelerator = null;
+  }
+  if (!accelerator) return { ok: true };
+  const ok = globalShortcut.register(accelerator, () => runScreenshotCapture());
+  if (ok) screenshotAccelerator = accelerator;
+  return { ok, error: ok ? null : `Couldn't register "${accelerator}" — it may already be in use by another app.` };
+}
+
+// Used by the global hotkey, which has no renderer waiting on an IPC
+// response — the result is pushed to whichever window we captured for once
+// it's ready, instead of returned from an invoke().
+async function runScreenshotCapture(preferredWindow) {
+  const win = preferredWindow || primaryWindow || [...windows][0] || null;
+  const result = await captureRegion(win);
+  if (result && result.ok) {
+    const target = win && !win.isDestroyed() ? win : primaryWindow;
+    if (target && !target.isDestroyed()) {
+      target.show();
+      target.focus();
+      target.webContents.send('screenshot:captured', result.dataUrl);
+    }
+  }
+  return result;
+}
+
+ipcMain.handle('screenshot:capture', (evt) => {
+  const win = BrowserWindow.fromWebContents(evt.sender);
+  return captureRegion(win);
+});
+
+ipcMain.handle('screenshot:set-hotkey', (_evt, accelerator) => {
+  store.setSettings({ screenshotHotkey: accelerator || null });
+  return registerScreenshotHotkey(accelerator);
+});
+
+// ---------------------------------------------------------------------------
+// Global quick-capture prompt bar
+// ---------------------------------------------------------------------------
+
+let quickCaptureAccelerator = null;
+
+function registerQuickCaptureHotkey(accelerator) {
+  if (quickCaptureAccelerator) {
+    globalShortcut.unregister(quickCaptureAccelerator);
+    quickCaptureAccelerator = null;
+  }
+  if (!accelerator) return { ok: true };
+  const ok = globalShortcut.register(accelerator, () => showQuickCapture());
+  if (ok) quickCaptureAccelerator = accelerator;
+  return { ok, error: ok ? null : `Couldn't register "${accelerator}" — it may already be in use by another app.` };
+}
+
+ipcMain.handle('quickcapture:set-hotkey', (_evt, accelerator) => {
+  store.setSettings({ quickCaptureHotkey: accelerator || null });
+  return registerQuickCaptureHotkey(accelerator);
+});
+
+// The popup window only collects text — the primary window's renderer
+// already owns chat creation/session-send, so we just forward it there.
+ipcMain.on('quickcapture:submit', (_evt, text) => {
+  hideQuickCapture();
+  if (primaryWindow && !primaryWindow.isDestroyed()) primaryWindow.webContents.send('quickcapture:run', text);
+});
+
+ipcMain.on('quickcapture:cancel', () => hideQuickCapture());
 
 // ---------------------------------------------------------------------------
 // @-mention file listing, CLAUDE.md editor, chat export

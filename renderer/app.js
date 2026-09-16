@@ -754,6 +754,7 @@ async function openChat(chatId) {
   // Attachments need a local `claude` process (stream-json input) — cloud
   // sends are a plain-text one-shot CLI call and can't carry content blocks.
   document.getElementById('composerAttachBtn').hidden = chat.mode === 'cloud';
+  document.getElementById('composerScreenshotBtn').hidden = chat.mode === 'cloud';
   clearAttachments(composerAttachCtx);
   closeFindBar();
   updatePinButton(chat);
@@ -862,6 +863,29 @@ async function addFilesToContext(ctx, files) {
     const attachment = await readAttachment(file);
     if (attachment) ctx.attachments.push(attachment);
   }
+  renderAttachmentStrip(ctx);
+}
+
+/** Builds an image attachment straight from a data URL (screenshot capture has no File/Blob to go through readAttachment). */
+function attachmentFromDataUrl(dataUrl, name) {
+  const mediaType = (dataUrl.match(/^data:([^;]+);/) || [, 'image/png'])[1];
+  const base64Data = dataUrl.slice(dataUrl.indexOf(',') + 1);
+  const size = Math.round((base64Data.length * 3) / 4);
+  return { id: newId(), name, size, mediaType, kind: 'image', base64Data, dataUrl };
+}
+
+/** Which pending-attachment context a just-captured screenshot should land in: the active chat's composer, or the welcome screen if no chat is open. */
+function activeAttachContext() {
+  return document.getElementById('chatView').hidden ? welcomeAttachCtx : composerAttachCtx;
+}
+
+async function captureScreenshotInto(ctx) {
+  const result = await window.lingui.captureScreenshot();
+  if (!result || !result.ok) {
+    if (result && result.error) alert(result.error);
+    return;
+  }
+  ctx.attachments.push(attachmentFromDataUrl(result.dataUrl, `Screenshot ${new Date().toLocaleTimeString()}.png`));
   renderAttachmentStrip(ctx);
 }
 
@@ -1163,6 +1187,7 @@ function setWelcomeMode(mode) {
   // Attachments need a local `claude` process (stream-json input) — cloud
   // sends are a plain-text one-shot CLI call and can't carry content blocks.
   document.getElementById('welcomeAttachBtn').hidden = mode === 'cloud';
+  document.getElementById('welcomeScreenshotBtn').hidden = mode === 'cloud';
   if (mode === 'cloud') clearAttachments(welcomeAttachCtx);
 }
 
@@ -1182,6 +1207,18 @@ async function sendFromComposer() {
   autoResize(ta);
   await dispatchUserMessage(activeChatId, text, attachments);
   clearAttachments(composerAttachCtx);
+}
+
+/** Entry point for the global quick-capture prompt bar: spins up a new background chat with the same defaults a fresh "New chat" would get, and sends the one message — no window focus or navigation required. */
+async function runQuickCapture(text) {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return;
+  const cwd = settings.lastCwd || homeDirPath;
+  const model = settings.lastModel || 'default';
+  const permissionMode = settings.lastPermissionMode || 'ask';
+  const chat = createChat({ cwd, model, permissionMode, mode: 'local' });
+  refreshSidebarList();
+  await dispatchUserMessage(chat.id, trimmed, []);
 }
 
 async function dispatchUserMessage(chatId, text, attachments) {
@@ -2165,6 +2202,8 @@ function loadSettingsTab() {
   renderAccentSwatches();
   const hotkeyInput = document.getElementById('hotkeyInput');
   hotkeyInput.value = settings.trayHotkey || 'Control+Alt+Space';
+  document.getElementById('screenshotHotkeyInput').value = settings.screenshotHotkey || 'Control+Shift+S';
+  document.getElementById('quickCaptureHotkeyInput').value = settings.quickCaptureHotkey || 'Control+Alt+K';
   document.getElementById('updateStatus').textContent = '';
   loadLoginItemState();
 }
@@ -2791,6 +2830,7 @@ async function init() {
     });
   });
   wireAttachUI(welcomeAttachCtx, 'welcomeAttachBtn', 'welcomeFileInput', document.getElementById('welcomeForm'), document.getElementById('welcomeTextarea'));
+  document.getElementById('welcomeScreenshotBtn').addEventListener('click', () => captureScreenshotInto(welcomeAttachCtx));
 
   // Composer (active chat)
   document.getElementById('composerForm').addEventListener('submit', (e) => {
@@ -2816,6 +2856,7 @@ async function init() {
     }
   });
   wireAttachUI(composerAttachCtx, 'composerAttachBtn', 'composerFileInput', document.getElementById('composerForm'), document.getElementById('composerTextarea'));
+  document.getElementById('composerScreenshotBtn').addEventListener('click', () => captureScreenshotInto(composerAttachCtx));
   document.getElementById('stopBtn').addEventListener('click', () => {
     if (!activeChatId) return;
     window.lingui.stopSession(activeChatId);
@@ -2949,6 +2990,32 @@ async function init() {
       statusEl.classList.add('banner-error');
     }
   });
+  document.getElementById('screenshotHotkeySaveBtn').addEventListener('click', async () => {
+    const accelerator = document.getElementById('screenshotHotkeyInput').value.trim();
+    const res = await window.lingui.setScreenshotHotkey(accelerator);
+    const statusEl = document.getElementById('screenshotHotkeyStatus');
+    if (res.ok) {
+      settings.screenshotHotkey = accelerator;
+      statusEl.textContent = 'Saved.';
+      statusEl.classList.remove('banner-error');
+    } else {
+      statusEl.textContent = res.error || "Couldn't register that hotkey.";
+      statusEl.classList.add('banner-error');
+    }
+  });
+  document.getElementById('quickCaptureHotkeySaveBtn').addEventListener('click', async () => {
+    const accelerator = document.getElementById('quickCaptureHotkeyInput').value.trim();
+    const res = await window.lingui.setQuickCaptureHotkey(accelerator);
+    const statusEl = document.getElementById('quickCaptureHotkeyStatus');
+    if (res.ok) {
+      settings.quickCaptureHotkey = accelerator;
+      statusEl.textContent = 'Saved.';
+      statusEl.classList.remove('banner-error');
+    } else {
+      statusEl.textContent = res.error || "Couldn't register that hotkey.";
+      statusEl.classList.add('banner-error');
+    }
+  });
 
   // Terminal (Tools → Terminal tab, and the modal itself)
   document.getElementById('terminalDirBtn').addEventListener('click', () => {
@@ -2990,6 +3057,23 @@ async function init() {
 
   // Tray
   window.lingui.onTrayNewChat(() => showWelcome());
+
+  // Global-hotkey-triggered screenshot capture (the composer buttons call
+  // captureScreenshotInto directly; this is only for the out-of-band path).
+  window.lingui.onScreenshotCaptured((dataUrl) => {
+    const ctx = activeAttachContext();
+    ctx.attachments.push(attachmentFromDataUrl(dataUrl, `Screenshot ${new Date().toLocaleTimeString()}.png`));
+    renderAttachmentStrip(ctx);
+  });
+
+  // Global quick-capture prompt bar: the popup window only collects text: it
+  // forwards it here to create the chat and send it, so it goes through the
+  // exact same path (and gets the exact same result-notification treatment)
+  // as any other message.
+  window.lingui.onQuickCaptureRun((text) => runQuickCapture(text));
+
+  // Clicking a "turn finished"/"needs your OK" notification opens that chat.
+  window.lingui.onChatFocusRequest((localId) => openChat(localId));
 
   // Message actions (copy / edit / regenerate), lightbox, jump-to-bottom, find
   wireMessageActionDelegation();

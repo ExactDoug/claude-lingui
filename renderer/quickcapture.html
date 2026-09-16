@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src 'self';" />
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    overflow: hidden;
+    font-family: -apple-system, "Segoe UI", sans-serif;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    background: #201f1c;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    padding: 0 18px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  }
+  .bar svg {
+    flex: 0 0 auto;
+    color: #9a958c;
+  }
+  input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: #f2efe9;
+    font-size: 16px;
+  }
+  input::placeholder {
+    color: #74706a;
+  }
+  .hint {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: #6f6b64;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8A2.5 2.5 0 0 1 17.5 16H10l-4.5 4V16h-1A2.5 2.5 0 0 1 2 13.5v-8Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    <input id="input" type="text" placeholder="Ask Claude anything…" autocomplete="off" spellcheck="false" />
+    <span class="hint">Enter to send · Esc to cancel</span>
+  </div>
+  <script src="quickcapture.js"></script>
+</body>
+</html>

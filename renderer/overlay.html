@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline';" />
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    cursor: crosshair;
+    background: rgba(0, 0, 0, 0.25);
+    user-select: none;
+  }
+  #sel {
+    position: fixed;
+    border: 1.5px solid #6ea8fe;
+    background: rgba(110, 168, 254, 0.15);
+    display: none;
+  }
+  #hint {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    font: 13px -apple-system, "Segoe UI", sans-serif;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.55);
+    padding: 6px 14px;
+    border-radius: 6px;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+  <div id="hint">Drag to select a region — Esc to cancel</div>
+  <div id="sel"></div>
+  <script src="overlay.js"></script>
+</body>
+</html>

@@ -601,7 +601,7 @@ function chatMatchesSearch(chat, query) {
 
 let showArchived = false;
 
-function renderChatItem(chat) {
+function renderChatItem(chat, opts = {}) {
   const item = fromTemplate('tpl-chat-list-item');
   item.dataset.id = chat.id;
   item.classList.toggle('active', chat.id === activeChatId);
@@ -611,8 +611,13 @@ function renderChatItem(chat) {
     const mark = el('span', 'chat-item-pin-mark', '📌');
     titleEl.prepend(mark);
   }
-  const locationLabel = chat.mode === 'cloud' ? '☁ Cloud session' : baseName(chat.cwd);
-  item.querySelector('.chat-item-sub').textContent = `${locationLabel} · ${relativeTime(chat.updatedAt || chat.createdAt)}`;
+  const time = relativeTime(chat.updatedAt || chat.createdAt);
+  if (opts.hideLocation) {
+    item.querySelector('.chat-item-sub').textContent = time;
+  } else {
+    const locationLabel = chat.mode === 'cloud' ? '☁ Cloud session' : baseName(chat.cwd);
+    item.querySelector('.chat-item-sub').textContent = `${locationLabel} · ${time}`;
+  }
   item.addEventListener('click', (ev) => {
     if (ev.target.closest('.chat-item-action')) return;
     openChat(chat.id);
@@ -638,6 +643,20 @@ function renderChatItem(chat) {
   return item;
 }
 
+/** Groups chats by project directory (or cloud/none), preserving the input order within and across groups. */
+function groupChatsByProject(list) {
+  const groups = new Map();
+  for (const chat of list) {
+    const key = chat.mode === 'cloud' ? '__cloud__' : (chat.cwd || '__none__');
+    if (!groups.has(key)) {
+      const label = chat.mode === 'cloud' ? '☁ Cloud sessions' : (chat.cwd ? baseName(chat.cwd) : 'No project');
+      groups.set(key, { label, cwd: chat.mode === 'cloud' ? null : chat.cwd, chats: [] });
+    }
+    groups.get(key).chats.push(chat);
+  }
+  return Array.from(groups.values());
+}
+
 async function refreshSidebarList() {
   const persisted = await window.lingui.listChats();
   // Merge with any in-memory chats not yet persisted (brand new, empty)
@@ -659,9 +678,17 @@ async function refreshSidebarList() {
     container.appendChild(el('div', 'sidebar-section-label', 'Pinned'));
     for (const chat of pinned) container.appendChild(renderChatItem(chat));
   }
-  container.appendChild(el('div', 'sidebar-section-label', 'Chats'));
-  if (!regular.length) container.appendChild(el('p', 'empty-hint', chatSearchQuery ? 'No matches.' : 'No chats yet.'));
-  for (const chat of regular) container.appendChild(renderChatItem(chat));
+  if (!regular.length) {
+    container.appendChild(el('div', 'sidebar-section-label', 'Chats'));
+    container.appendChild(el('p', 'empty-hint', chatSearchQuery ? 'No matches.' : 'No chats yet.'));
+  } else {
+    for (const group of groupChatsByProject(regular)) {
+      const label = el('div', 'sidebar-project-label', group.label);
+      if (group.cwd) label.title = group.cwd;
+      container.appendChild(label);
+      for (const chat of group.chats) container.appendChild(renderChatItem(chat, { hideLocation: true }));
+    }
+  }
 
   if (archived.length) {
     const toggle = el('button', 'sidebar-section-label sidebar-section-toggle', `${showArchived ? '▾' : '▸'} Archived (${archived.length})`);

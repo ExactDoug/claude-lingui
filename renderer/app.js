@@ -260,7 +260,7 @@ function renderBlockNode(block) {
     if (!block.streaming && block._renderedHtml !== undefined) {
       content.innerHTML = block._renderedHtml;
     } else {
-      const html = window.lingui.renderMarkdown(block.text || '');
+      const html = window.markdown.renderMarkdown(block.text || '');
       content.innerHTML = html;
       if (!block.streaming) block._renderedHtml = html;
     }
@@ -376,7 +376,7 @@ function renderBlockNode(block) {
       node = fromTemplate('tpl-block-plan');
       domIndex.set(block.id, node);
     }
-    node.querySelector('.plan-content').innerHTML = window.lingui.renderMarkdown(block.plan || '');
+    node.querySelector('.plan-content').innerHTML = window.markdown.renderMarkdown(block.plan || '');
     wirePermissionActions(node, block);
     return node;
   }

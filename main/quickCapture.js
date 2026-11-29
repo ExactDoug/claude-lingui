@@ -32,7 +32,7 @@ function getOrCreatePopup() {
       preload: path.join(__dirname, 'quickCapturePreload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
   popup.setAlwaysOnTop(true, 'screen-saver');

@@ -27,6 +27,7 @@ const optional = check => v => v == null || check(v);
 const oneOf = (...values) => v => values.includes(v);
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
 const unsafeKey = k => ['__proto__', 'constructor', 'prototype'].includes(k);
+const MAX_ARRAY_LENGTH = 100000;
 // Bound structured input and reject prototype-bearing keys before persistence.
 function json(value) {
   let remaining = 128 * 1024 * 1024, nodes = 500000;
@@ -35,7 +36,7 @@ function json(value) {
     if (typeof v === 'string') { remaining -= v.length; return remaining >= 0; }
     if (v == null || typeof v === 'boolean') return true;
     if (typeof v === 'number') return Number.isFinite(v);
-    if (Array.isArray(v)) return v.every(x => walk(x, depth + 1));
+    if (Array.isArray(v)) return v.length <= MAX_ARRAY_LENGTH && v.every(x => walk(x, depth + 1));
     return object(v) && Object.entries(v).every(([k,x]) => !unsafeKey(k) && walk(x, depth + 1));
   }
   return walk(value, 0);
@@ -48,7 +49,7 @@ const attachmentSize = a => object(a) ? (typeof a.base64Data === 'string' ? a.ba
 const attachments = v => Array.isArray(v) && v.length <= 40 && v.reduce((n, a) => n + attachmentSize(a), 0) <= MAX_ATTACHMENT_TOTAL && v.every(a => attachment(a) && (a.kind === 'text' ? text(a.textContent) : typeof a.base64Data === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(a.base64Data)));
 const options = shape({ cwd: absolute, model: optional(arg), permissionMode: optional(mode), resumeSessionId: optional(arg), fork: optional(bool), cloudTarget: optional(arg), attachments: optional(attachments) });
 const settings = shape({ lastOpenChatId: optional(id), lastNewProjectLocation: optional(absolute), lastCwd: optional(absolute), lastModel: optional(arg), lastPermissionMode: optional(mode), theme: optional(nonempty), accentColor: optional(nonempty), projectDefaults: optional(v => object(v) && json(v)) });
-const chat = v => object(v) && id(v.id) && absolute(v.cwd) && optional(arg)(v.model) && optional(mode)(v.permissionMode) && optional(arg)(v.sessionId) && Array.isArray(v.blocks) && v.blocks.every(b => object(b) && id(b.id) && nonempty(b.kind) && (!Object.hasOwn(b,'chatId') || b.chatId === v.id)) && json(v);
+const chat = v => object(v) && id(v.id) && absolute(v.cwd) && optional(arg)(v.model) && optional(mode)(v.permissionMode) && optional(arg)(v.sessionId) && Array.isArray(v.blocks) && v.blocks.length <= MAX_ARRAY_LENGTH && v.blocks.every(b => object(b) && id(b.id) && nonempty(b.kind) && (!Object.hasOwn(b,'chatId') || b.chatId === v.id)) && json(v);
 const schemas = {};
 function add(channels, ...checks) { for (const channel of channels.split(' ')) schemas[channel] = checks; }
 add('cli:check auth:status auth:logout auth:login-cancel fs:home-dir store:get-settings store:list-chats screenshot:capture tools:mcp-list tools:plugin-list tools:agents-list find:stop window:new app:get-login-item app:check-update quickcapture:cancel overlay:cancel');

@@ -7,6 +7,13 @@ marked.setOptions({
   breaks: false,
 });
 
+// Links that keep a target attribute must not expose window.opener.
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName === 'A' && node.hasAttribute('target')) {
+    node.setAttribute('rel', 'noopener noreferrer');
+  }
+});
+
 // Custom renderer: syntax-highlight fenced code blocks with highlight.js.
 // marked v18's Renderer.code receives a single token: { text, lang, escaped }.
 const renderer = new marked.Renderer();

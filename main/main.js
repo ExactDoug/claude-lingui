@@ -102,7 +102,15 @@ function createWindow({ isPrimary = false } = {}) {
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    // Never forward arbitrary OS protocol handlers to the external shell.
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' && parsed.hostname && !parsed.username && !parsed.password) {
+        void shell.openExternal(parsed.href).catch(() => console.error('Failed to open external URL.'));
+      }
+    } catch {
+      // Invalid URLs are denied too.
+    }
     return { action: 'deny' };
   });
 

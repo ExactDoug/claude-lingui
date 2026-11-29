@@ -68,7 +68,7 @@ test('session context normalizes absent identifiers but rejects mismatches', () 
   assert.equal(matchesSessionContext({...cloud,cloudTarget:'https://claude.ai/code/example'},{cwd,resumeSessionId:'session',cloudTarget:'https://claude.ai/code/example'}),true);
 });
 
-test('representative persisted and branched chats validate without cross-chat permission IDs', () => {
+test('representative persisted, branched and legacy-branched chats validate', () => {
   const chat = {id,cwd:path.resolve('project'),model:'default',permissionMode:'ask',mode:'local',sessionId:null,blocks:[
     {id:otherId,kind:'user',text:'hello'},
     {id:otherId,kind:'tool',name:'Read',input:{file_path:'/tmp/file'},resultText:'content'},
@@ -79,7 +79,10 @@ test('representative persisted and branched chats validate without cross-chat pe
   assert.equal(validPayload('store:upsert-chat',[JSON.parse(JSON.stringify(chat))]),true);
   const branched = {...chat,id:otherId,blocks:chat.blocks.map(b => Object.hasOwn(b,'chatId') ? {...b,chatId:otherId}:b)};
   assert.equal(validPayload('store:upsert-chat',[branched]),true);
-  assert.equal(validPayload('store:upsert-chat',[{...chat,id:otherId}]),false);
+  // Chats branched before this PR kept the source chat id on copied blocks.
+  assert.equal(validPayload('store:upsert-chat',[{...chat,id:otherId}]),true);
+  const badChatId = {...chat,blocks:chat.blocks.map(b => Object.hasOwn(b,'chatId') ? {...b,chatId:'not-an-id'}:b)};
+  assert.equal(validPayload('store:upsert-chat',[badChatId]),false);
 });
 
 test('terminal ownership cleans up failure, exit, stop and window destruction', () => {

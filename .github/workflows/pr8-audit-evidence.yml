@@ -12,11 +12,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Verify audited inputs
         run: |
+          mkdir -p evidence
           git diff --exit-code 9363550a72619cf67d1351a45b7aa664d81fe8b8 HEAD -- package.json package-lock.json
           node --version
           npm --version

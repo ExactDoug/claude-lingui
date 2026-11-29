@@ -13,10 +13,26 @@ const markdown = [
   '',
   '<a href="data:text/html,<script>alert(1)</script>" target="_blank">data</a>',
   '',
+  '[safe](https://example.com/ok)',
+  '',
   '```js',
   'const x = 1;',
   '```',
 ].join('\n');
+
+// Runs inside the renderer. Defined as a real function (not inside a template
+// literal) so no backslash/newline escaping can corrupt the regex; it is
+// injected via Function.prototype.toString().
+function inspectInRenderer(md) {
+  const root = document.createElement('div');
+  root.innerHTML = window.lingui.renderMarkdown(md);
+  const all = Array.from(root.querySelectorAll('*'));
+  const badUrl = /^\s*(javascript:|data:text\/html)/i;
+  const unsafe = !!root.querySelector('script') || all.some((el) => Array.from(el.attributes).some((a) =>
+    /^on/i.test(a.name) || (/^(href|src|xlink:href|action)$/i.test(a.name) && badUrl.test(a.value))));
+  const safeLink = !!root.querySelector('a[href="https://example.com/ok"]');
+  return { heading: !!root.querySelector('h1'), code: !!root.querySelector('pre code'), safeLink, unsafe };
+}
 
 app.whenReady().then(async () => {
   // sandbox: false matches production (main/main.js); this does not exercise a sandboxed renderer.
@@ -25,16 +41,10 @@ app.whenReady().then(async () => {
   } });
   try {
     await win.loadURL('about:blank');
-    const result = await win.webContents.executeJavaScript(`(() => {
-      const root = document.createElement('div');
-      root.innerHTML = window.lingui.renderMarkdown(${JSON.stringify(markdown)});
-      const all = Array.from(root.querySelectorAll('*'));
-      const badUrl = /^\\s*(javascript:|data:text\\/html)/i;
-      const unsafe = !!root.querySelector('script') || all.some((el) => Array.from(el.attributes).some((a) =>
-        /^on/i.test(a.name) || (/^(href|src|xlink:href|action)$/i.test(a.name) && badUrl.test(a.value))));
-      return { heading: !!root.querySelector('h1'), code: !!root.querySelector('pre code'), unsafe };
-    })()`);
-    assert.deepEqual(result, { heading: true, code: true, unsafe: false });
+    const result = await win.webContents.executeJavaScript(
+      `(${inspectInRenderer.toString()})(${JSON.stringify(markdown)})`
+    );
+    assert.deepEqual(result, { heading: true, code: true, safeLink: true, unsafe: false });
     console.log('Markdown security smoke test passed');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }

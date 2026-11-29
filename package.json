@@ -10,7 +10,9 @@
     "package:deb": "bash scripts/package-deb.sh",
     "package:pacman": "bash scripts/package-pacman.sh",
     "dist": "npm run pack:linux && npm run package:deb && npm run package:pacman",
-    "dist:fpm": "electron-builder --linux deb pacman"
+    "dist:fpm": "electron-builder --linux deb pacman",
+    "audit:security": "npm audit --audit-level=high",
+    "test:markdown-security": "electron tests/markdown-security.js"
   },
   "keywords": [
     "claude",
@@ -32,13 +34,13 @@
   },
   "homepage": "https://github.com/ortius/claude-lingui#readme",
   "devDependencies": {
-    "electron": "^44.3.0",
+    "electron": "^44.9.1",
     "electron-builder": "^26.15.3"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
-    "dompurify": "^3.4.15",
+    "dompurify": "3.5.0",
     "highlight.js": "^11.12.0",
     "marked": "^18.0.12",
     "node-pty": "^1.1.0"

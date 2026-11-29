@@ -33,3 +33,95 @@ test('payload schemas reject malformed data, cross-chat block IDs and unsafe key
   assert.equal(validPayload('terminal:resize',[{id,cols:-1,rows:10}]),false);
   assert.equal(validPayload('unknown',[]),false);
 });
+
+const { EventEmitter } = require('node:events');
+const { matchesSessionContext, TerminalOwners } = require('../main/ipcLifecycle');
+const { PtyManager } = require('../main/ptyManager');
+const otherId = 'abcdefab-1234-1234-1234-123456789abc';
+
+test('permission updatedInput accepts nested objects but rejects unsafe keys and shapes', () => {
+  const valid = extra => validPayload('session:permission-respond', [{ localId:id, requestId:otherId, decision:'allow', extra }]);
+  assert.equal(valid({ updatedInput: { answers: { choice: ['a', 'b'] } } }), true);
+  for (const value of [[], 'text', 1, JSON.parse('{"x":{"constructor":{}}}'), JSON.parse('{"__proto__":{}}')]) {
+    assert.equal(valid({updatedInput:value}), false);
+  }
+  let deep = {};
+  for (let i=0; i<42; i++) deep = { deep };
+  assert.equal(valid({updatedInput:deep}), false);
+  assert.equal(valid({updatedInput:{},decision:'deny'}), false);
+  assert.equal(validPayload('constructor', []), false);
+});
+
+test('session context normalizes absent identifiers but rejects mismatches', () => {
+  const cwd = path.resolve('project');
+  const chat = {cwd, model:'default', permissionMode:'ask', sessionId:null, cloudTarget:null};
+  assert.equal(matchesSessionContext(chat,{cwd}),true);
+  assert.equal(matchesSessionContext(chat,{cwd,resumeSessionId:null,cloudTarget:null}),true);
+  assert.equal(matchesSessionContext(chat,{cwd,resumeSessionId:'different'}),false);
+  assert.equal(matchesSessionContext(chat,{cwd,cloudTarget:'different'}),false);
+  assert.equal(matchesSessionContext(chat,{cwd,permissionMode:'bypassPermissions'}),false);
+  assert.equal(matchesSessionContext(chat,{cwd:path.resolve('other')}),false);
+  assert.equal(matchesSessionContext(null,{cwd}),false);
+  const cloud = {...chat,mode:'cloud',sessionId:'session'};
+  assert.equal(matchesSessionContext(cloud,{cwd,resumeSessionId:'session',cloudTarget:'session'}),true);
+  assert.equal(matchesSessionContext(cloud,{cwd,resumeSessionId:'session',cloudTarget:'other'}),false);
+  assert.equal(matchesSessionContext({...cloud,cloudTarget:'https://claude.ai/code/example'},{cwd,resumeSessionId:'session',cloudTarget:'https://claude.ai/code/example'}),true);
+});
+
+test('representative persisted and branched chats validate without cross-chat permission IDs', () => {
+  const chat = {id,cwd:path.resolve('project'),model:'default',permissionMode:'ask',mode:'local',sessionId:null,blocks:[
+    {id:otherId,kind:'user',text:'hello'},
+    {id:otherId,kind:'tool',name:'Read',input:{file_path:'/tmp/file'},resultText:'content'},
+    {id:otherId,kind:'permission',chatId:id,requestId:otherId,status:'allowed',input:{command:'echo hello'}},
+    {id:otherId,kind:'plan',chatId:id,requestId:otherId,status:'expired',plan:'plan'}
+  ]};
+  assert.equal(validPayload('store:upsert-chat',[chat]),true);
+  assert.equal(validPayload('store:upsert-chat',[JSON.parse(JSON.stringify(chat))]),true);
+  const branched = {...chat,id:otherId,blocks:chat.blocks.map(b => Object.hasOwn(b,'chatId') ? {...b,chatId:otherId}:b)};
+  assert.equal(validPayload('store:upsert-chat',[branched]),true);
+  assert.equal(validPayload('store:upsert-chat',[{...chat,id:otherId}]),false);
+});
+
+test('terminal ownership cleans up failure, exit, stop and window destruction', () => {
+  const owner = new EventEmitter(), other = new EventEmitter();
+  owner.isDestroyed = other.isDestroyed = () => false;
+  const owners = new TerminalOwners(), killed = [];
+  const kill = id => killed.push(id);
+  const first = owners.reserve(id,owner,kill);
+  assert.equal(owners.owns(id,other),false);
+  assert.equal(owners.stop(id,other),false);
+  assert.equal(owners.reserve(id,other,kill),null);
+  assert.equal(owners.release(first),true);
+  assert.equal(owner.listenerCount('destroyed'),0);
+  const second = owners.reserve(id,owner,kill);
+  const sibling = owners.reserve(otherId,owner,kill);
+  assert.equal(owner.listenerCount('destroyed'),1);
+  assert.equal(owners.release(first),false);
+  assert.equal(owners.current(second),true);
+  assert.equal(owners.stop(id,owner),true);
+  assert.equal(owners.current(sibling),true);
+  owner.emit('destroyed');
+  assert.equal(owners.has(otherId),false);
+  assert.equal(owner.listenerCount('destroyed'),0);
+  assert.deepEqual(killed,[id,otherId]);
+});
+
+test('PTY delayed exit cannot delete replacement; spawn failure leaves no process', () => {
+  const pty = {spawn() {
+    return {onData(fn){this.data=fn},onExit(fn){this.exit=fn},kill(){},write(){}};
+  }};
+  const manager = new PtyManager(pty);
+  const args = {command:'claude',cwd:path.resolve('project')};
+  const first = manager.spawn(id,args,{});
+  manager.kill(id);
+  const second = manager.spawn(id,args,{});
+  first.exit({exitCode:0});
+  assert.equal(manager.sessions.get(id),second);
+  second.exit({exitCode:0});
+  assert.equal(manager.sessions.has(id),false);
+  const failing = new PtyManager({spawn(){throw Error('spawn failed')}});
+  let error;
+  assert.equal(failing.spawn(id,args,{onExit(info){error=info.error}}),null);
+  assert.equal(error,'spawn failed');
+  assert.equal(failing.sessions.has(id),false);
+});

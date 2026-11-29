@@ -4,10 +4,10 @@
 // that needs a genuine interactive TTY (Remote Control, /rewind, and any
 // other terminal-only feature), by just handing the user a real terminal.
 'use strict';
-const pty = require('node-pty');
 
 class PtyManager {
-  constructor() {
+  constructor(pty = require('node-pty')) {
+    this.pty = pty;
     /** @type {Map<string, import('node-pty').IPty>} */
     this.sessions = new Map();
   }
@@ -16,7 +16,7 @@ class PtyManager {
     this.kill(id);
     let proc;
     try {
-      proc = pty.spawn(command, args || [], {
+      proc = this.pty.spawn(command, args || [], {
         name: 'xterm-256color',
         cols: cols || 80,
         rows: rows || 24,
@@ -30,7 +30,7 @@ class PtyManager {
     this.sessions.set(id, proc);
     proc.onData((data) => handlers.onData && handlers.onData(data));
     proc.onExit(({ exitCode, signal }) => {
-      this.sessions.delete(id);
+      if (this.sessions.get(id) === proc) this.sessions.delete(id);
       handlers.onExit && handlers.onExit({ exitCode, signal });
     });
     return proc;
@@ -54,12 +54,12 @@ class PtyManager {
   kill(id) {
     const proc = this.sessions.get(id);
     if (proc) {
+      this.sessions.delete(id);
       try {
         proc.kill();
       } catch {
         // already gone
       }
-      this.sessions.delete(id);
     }
   }
 

@@ -5,6 +5,7 @@
 
 const { BrowserWindow, screen, desktopCapturer, ipcMain } = require('electron');
 const path = require('path');
+const { lockWindow } = require('./windowSecurity');
 
 const DEFAULT_SCREENSHOT_ACCELERATOR = 'Control+Shift+S';
 
@@ -125,6 +126,7 @@ async function captureRegion(hostWindow) {
         },
       });
       overlay.setAlwaysOnTop(true, 'screen-saver');
+      lockWindow(overlay);
       overlay.loadFile(path.join(__dirname, '..', 'renderer', 'overlay.html'));
       overlay.once('ready-to-show', () => overlay.show());
       overlay.on('closed', () => {

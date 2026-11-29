@@ -9,6 +9,7 @@
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const path = require('path');
+const { cliPermissionMode } = require('./permissionMode');
 const { PermissionBridge } = require('./permissionBridge');
 
 const CLAUDE_BIN = process.env.CLAUDE_LINGUI_BIN || 'claude';
@@ -66,12 +67,11 @@ class ClaudeSession extends EventEmitter {
     if (this.opts.model && this.opts.model !== 'default') {
       args.push('--model', this.opts.model);
     }
-    // 'ask' means "the CLI's own true default" — no --permission-mode flag
-    // at all — which is what actually triggers per-action prompting (mode
-    // values like acceptEdits/plan are all *more* permissive than that).
-    if (this.opts.permissionMode && this.opts.permissionMode !== 'ask') {
-      args.push('--permission-mode', this.opts.permissionMode);
-    }
+    let requestedMode;
+    try { requestedMode = cliPermissionMode(this.opts.permissionMode); }
+    catch (err) { this.emit('spawn-error', err.message); return; }
+    this.requestedMode = requestedMode;
+    args.push('--permission-mode', requestedMode);
     if (this.opts.resumeSessionId) {
       args.push('--resume', this.opts.resumeSessionId);
       // One-shot: branching a chat resumes the parent's transcript under a
@@ -82,8 +82,8 @@ class ClaudeSession extends EventEmitter {
 
     // Real interactive approval — including plan-mode's Exit Plan Mode
     // review — for anything the chosen mode doesn't already blanket-allow.
-    // Skipped for bypassPermissions, where nothing prompts anyway.
-    if (this.opts.permissionMode !== 'bypassPermissions') {
+    // Native CLI rules may still allow or deny requests without prompting.
+    {
       this.permissionBridge = new PermissionBridge((req) => this.emit('permission-request', req));
       const socketPath = this.permissionBridge.start();
       const mcpConfig = JSON.stringify({
@@ -127,6 +127,7 @@ class ClaudeSession extends EventEmitter {
 
     child.on('error', (err) => {
       this.alive = false;
+      if (this.permissionBridge) { this.permissionBridge.stop(); this.permissionBridge = null; }
       this.emit('spawn-error', String(err && err.message ? err.message : err));
     });
 
@@ -158,6 +159,12 @@ class ClaudeSession extends EventEmitter {
       } catch {
         this.emit('raw-line', trimmed);
         continue;
+      }
+      if (evt.type === 'system' && evt.subtype === 'init' && evt.permissionMode && evt.permissionMode !== this.requestedMode) {
+        if (this.permissionBridge) { this.permissionBridge.stop(); this.permissionBridge = null; }
+        this.stop();
+        this.emit('spawn-error', 'Claude reported a different permission mode; session stopped.');
+        return;
       }
       if (evt.session_id) this.sessionId = evt.session_id;
       this.emit('event', evt);
@@ -215,7 +222,7 @@ class SessionManager {
     session.on('permission-request', (req) => handlers.onPermissionRequest && handlers.onPermissionRequest(req));
     session.on('exit', (info) => {
       handlers.onExit && handlers.onExit(info);
-      this.sessions.delete(localId);
+      if (this.sessions.get(localId) === session) this.sessions.delete(localId);
     });
     this.sessions.set(localId, session);
     session.start();
@@ -247,7 +254,8 @@ class SessionManager {
    */
   sendCloud(localId, text, opts, handlers) {
     const args = ['-p', text, '--output-format', 'json', '--cloud', opts.cloudTarget];
-    if (opts.permissionMode) args.push('--permission-mode', opts.permissionMode);
+    try { args.push('--permission-mode', cliPermissionMode(opts.permissionMode)); }
+    catch (err) { handlers.onSpawnError && handlers.onSpawnError(err.message); return; }
 
     const { execFile } = require('child_process');
     execFile(

@@ -13,10 +13,9 @@ const MODELS = [
 ];
 
 const PERMISSION_MODES = [
-  { value: 'ask', label: 'Ask for each action' },
+  { value: 'ask', label: 'Default (Claude rules; prompt when required)' },
   { value: 'acceptEdits', label: 'Accept edits automatically' },
   { value: 'plan', label: 'Plan mode (read-only)' },
-  { value: 'bypassPermissions', label: 'Full access (bypass all checks)' },
 ];
 
 // Fallback for the "/" palette before any session has started (so we don't
@@ -388,7 +387,6 @@ function renderBlockNode(block) {
 function wirePermissionActions(node, block) {
   const allowBtn = node.querySelector('.permission-allow-btn');
   const denyBtn = node.querySelector('.permission-deny-btn');
-  const alwaysBtn = node.querySelector('.permission-allow-always-btn'); // plan cards don't have this one
   const actionsEl = node.querySelector('.permission-actions');
   const statusEl = node.querySelector('.permission-status');
 
@@ -398,27 +396,27 @@ function wirePermissionActions(node, block) {
   if (resolved) {
     statusEl.classList.toggle('allowed', block.status === 'allowed');
     statusEl.classList.toggle('denied', block.status === 'denied');
-    statusEl.textContent = block.status === 'allowed' ? '✓ Allowed' : '✕ Denied';
+    statusEl.textContent = block.status === 'allowed' ? '✓ Allowed' : block.status === 'expired' ? 'Request expired or already answered' : '✕ Denied';
     return;
   }
 
   allowBtn.onclick = () => resolvePermissionBlock(block, 'allow');
   denyBtn.onclick = () => resolvePermissionBlock(block, 'deny');
-  if (alwaysBtn) alwaysBtn.onclick = () => resolvePermissionBlock(block, 'allow', { alwaysAllow: true });
 }
 
-const autoApprovedToolsByChat = new Map(); // chatId -> Set<toolName>, in-memory only (not persisted)
-
-async function resolvePermissionBlock(block, decision, opts) {
+async function resolvePermissionBlock(block, decision) {
   const chat = chats.get(block.chatId);
   if (!chat) return;
   const extra = decision === 'allow' ? {} : { message: 'User denied this action.' };
-  await window.lingui.respondPermission(block.chatId, block.requestId, decision, extra);
-  block.status = decision === 'allow' ? 'allowed' : 'denied';
-  if (opts && opts.alwaysAllow) {
-    if (!autoApprovedToolsByChat.has(block.chatId)) autoApprovedToolsByChat.set(block.chatId, new Set());
-    autoApprovedToolsByChat.get(block.chatId).add(block.toolName);
+  if (block.status !== 'pending') return;
+  const result = await window.lingui.respondPermission(block.chatId, block.requestId, decision, extra);
+  if (!result.ok) {
+    block.status = 'expired';
+    if (block.chatId === activeChatId) renderBlockNode(block);
+    scheduleSave(block.chatId);
+    return;
   }
+  block.status = decision === 'allow' ? 'allowed' : 'denied';
   if (block.chatId === activeChatId) renderBlockNode(block);
   scheduleSave(block.chatId);
 }
@@ -427,12 +425,6 @@ async function resolvePermissionBlock(block, decision, opts) {
 function handlePermissionRequest(localId, req) {
   const chat = chats.get(localId);
   if (!chat) return;
-
-  const autoApproved = autoApprovedToolsByChat.get(localId);
-  if (autoApproved && autoApproved.has(req.toolName)) {
-    window.lingui.respondPermission(localId, req.id, 'allow', {});
-    return;
-  }
 
   const isPlan = req.toolName === 'ExitPlanMode' && req.input && typeof req.input.plan === 'string';
   const block = isPlan
@@ -1215,7 +1207,7 @@ async function runQuickCapture(text) {
   if (!trimmed) return;
   const cwd = settings.lastCwd || homeDirPath;
   const model = settings.lastModel || 'default';
-  const permissionMode = settings.lastPermissionMode || 'ask';
+  const permissionMode = ['ask','acceptEdits','plan'].includes(settings.lastPermissionMode) ? settings.lastPermissionMode : 'ask';
   const chat = createChat({ cwd, model, permissionMode, mode: 'local' });
   refreshSidebarList();
   await dispatchUserMessage(chat.id, trimmed, []);

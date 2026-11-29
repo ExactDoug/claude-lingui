@@ -68,6 +68,7 @@ function askBridge(toolName, input, permissionSuggestions) {
         finish({ behavior: 'deny', message: 'Bridge sent an invalid response.' });
       }
     });
+    socket.on('close', () => finish({ behavior: 'deny', message: 'Permission bridge closed without a decision.' }));
     socket.on('error', () => finish({ behavior: 'deny', message: "Couldn't reach Claude LinGUI to ask for a decision." }));
   });
 }

@@ -29,8 +29,13 @@ class PermissionBridge {
 
     this.server = net.createServer((socket) => {
       let buf = '';
+      let requestId = null;
+      const cleanup = () => { if (requestId && this.pending.get(requestId) === socket) this.pending.delete(requestId); };
+      socket.on('close', cleanup);
       socket.on('data', (chunk) => {
+        if (requestId) return;
         buf += chunk.toString('utf-8');
+        if (buf.length > 16 * 1024 * 1024) { socket.destroy(); return; }
         const idx = buf.indexOf('\n');
         if (idx === -1) return;
         const line = buf.slice(0, idx);
@@ -41,7 +46,9 @@ class PermissionBridge {
           socket.end();
           return;
         }
-        this.pending.set(msg.id, socket);
+        if (!msg || typeof msg.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(msg.id) || this.pending.has(msg.id) || typeof msg.tool_name !== 'string' || !msg.input || typeof msg.input !== 'object' || Array.isArray(msg.input)) { socket.destroy(); return; }
+        requestId = msg.id;
+        this.pending.set(requestId, socket);
         this.onRequest({ id: msg.id, toolName: msg.tool_name, input: msg.input, permissionSuggestions: msg.permission_suggestions });
       });
       socket.on('error', () => {});
@@ -53,13 +60,14 @@ class PermissionBridge {
   /** Answers a pending request; `extra` may carry `updatedInput` (allow) or `message` (deny). */
   respond(requestId, decision, extra) {
     const socket = this.pending.get(requestId);
-    if (!socket) return false;
+    if (!socket || socket.destroyed || !socket.writable || !['allow', 'deny'].includes(decision)) return false;
     this.pending.delete(requestId);
     try {
-      socket.write(JSON.stringify({ decision, ...extra }) + '\n');
-      socket.end();
+      const response = { decision };
+      if (decision === 'deny' && extra && typeof extra.message === 'string') response.message = extra.message;
+      socket.end(JSON.stringify(response) + '\n');
     } catch {
-      // socket already gone — nothing to do
+      return false;
     }
     return true;
   }

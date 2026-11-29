@@ -41,7 +41,7 @@ function json(value) {
   return walk(value, 0);
 }
 const shape = schema => v => object(v) && Object.keys(v).every(k => Object.hasOwn(schema,k)) && Object.entries(schema).every(([k, check]) => check(v[k]));
-const mode = oneOf('ask','default','acceptEdits','plan','bypassPermissions');
+const mode = oneOf('ask','default','acceptEdits','plan');
 const attachment = shape({ kind: oneOf('image','pdf','text'), mediaType: optional(nonempty), name: optional(nonempty), textContent: optional(text), base64Data: optional(v => str(v, 48 * 1024 * 1024)) });
 const attachments = v => Array.isArray(v) && v.length <= 40 && v.every(a => attachment(a) && (a.kind === 'text' ? text(a.textContent) : typeof a.base64Data === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(a.base64Data)));
 const options = shape({ cwd: absolute, model: optional(arg), permissionMode: optional(mode), resumeSessionId: optional(arg), fork: optional(bool), cloudTarget: optional(arg), attachments: optional(attachments) });

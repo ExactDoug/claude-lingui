@@ -43,7 +43,8 @@ function json(value) {
 const shape = schema => v => object(v) && Object.keys(v).every(k => Object.hasOwn(schema,k)) && Object.entries(schema).every(([k, check]) => check(v[k]));
 const mode = oneOf('ask','default','acceptEdits','plan','bypassPermissions');
 const attachment = shape({ kind: oneOf('image','pdf','text'), mediaType: optional(nonempty), name: optional(nonempty), textContent: optional(text), base64Data: optional(v => str(v, 48 * 1024 * 1024)) });
-const attachments = v => Array.isArray(v) && v.length <= 40 && v.every(a => attachment(a) && (a.kind === 'text' ? text(a.textContent) : typeof a.base64Data === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(a.base64Data)));
+const MAX_ATTACHMENT_TOTAL = 128 * 1024 * 1024;
+const attachments = v => Array.isArray(v) && v.length <= 40 && v.every(a => attachment(a) && (a.kind === 'text' ? text(a.textContent) : typeof a.base64Data === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(a.base64Data))) && v.reduce((n, a) => n + (a.base64Data ? a.base64Data.length : 0) + (a.textContent ? a.textContent.length : 0), 0) <= MAX_ATTACHMENT_TOTAL;
 const options = shape({ cwd: absolute, model: optional(arg), permissionMode: optional(mode), resumeSessionId: optional(arg), fork: optional(bool), cloudTarget: optional(arg), attachments: optional(attachments) });
 const settings = shape({ lastOpenChatId: optional(id), lastNewProjectLocation: optional(absolute), lastCwd: optional(absolute), lastModel: optional(arg), lastPermissionMode: optional(mode), theme: optional(nonempty), accentColor: optional(nonempty), projectDefaults: optional(v => object(v) && json(v)) });
 const chat = v => object(v) && id(v.id) && absolute(v.cwd) && optional(arg)(v.model) && optional(mode)(v.permissionMode) && optional(arg)(v.sessionId) && Array.isArray(v.blocks) && v.blocks.every(b => object(b) && id(b.id) && nonempty(b.kind) && (!Object.hasOwn(b,'chatId') || b.chatId === v.id)) && json(v);

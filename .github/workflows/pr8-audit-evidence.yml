@@ -1,13 +1,17 @@
-name: PR 8 dependency audit evidence
+name: PR 8 targeted dependency remediation
 on:
   push:
     branches: ['verification/pr8-audit-9363550']
 permissions:
   contents: read
 jobs:
-  audit:
+  remediate:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      npm_config_registry: https://registry.npmjs.org/
+      npm_config_ignore_scripts: 'true'
+      npm_config_fund: 'false'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,80 +20,57 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify audited inputs
+      - name: Verify baseline and generate candidate
         run: |
           mkdir -p evidence
           git diff --exit-code 9363550a72619cf67d1351a45b7aa664d81fe8b8 HEAD -- package.json package-lock.json
           node --version
           npm --version
-          mkdir -p evidence
+          npm pkg set 'devDependencies.electron=^44.9.1'
+          npm update electron brace-expansion undici --package-lock-only --ignore-scripts --no-audit --no-fund --cache "$RUNNER_TEMP/candidate-cache"
+          node <<'NODE'
+          const a = require('./package.json'), lock = require('./package-lock.json');
+          if (a.dependencies.dompurify !== '3.5.0' || lock.packages['node_modules/dompurify'].version !== '3.5.0') throw Error('DOMPurify changed');
+          if (a.devDependencies['electron-builder'] !== '^26.15.3') throw Error('Electron Builder constraint changed');
+          const p = Object.entries(lock.packages);
+          for (const [k,v] of p.filter(([k]) => /(?:^|\/)node_modules\/(electron|brace-expansion|undici)$/.test(k))) console.log(k,v.version);
+          NODE
+          git diff --stat
+          git diff --no-ext-diff --no-color -- package.json package-lock.json > evidence/dependency.patch
+          cp package.json package-lock.json evidence/
           sha256sum package.json package-lock.json > evidence/input-sha256.txt
-          npm config get registry
+          echo 'BEGIN_CANDIDATE_PATCH'
+          cat evidence/dependency.patch
+          echo 'END_CANDIDATE_PATCH'
       - name: Clean install without lifecycle scripts
         id: install
-        continue-on-error: true
         run: |
           set -o pipefail
-          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/ --cache "$RUNNER_TEMP/audit-npm-cache" 2>&1 | tee evidence/npm-ci.log
-      - name: Inventory locked packages and inspect installed lifecycle hooks
-        if: always()
-        run: |
-          node <<'NODE' | tee evidence/lifecycle-review.txt
-          const fs = require('node:fs');
-          const path = require('node:path');
-          const lock = require('./package-lock.json');
-          const entries = Object.entries(lock.packages).filter(([p]) => p);
-          const inventory = [];
-          for (const [p, m] of entries) {
-            const row = { path: p, version: m.version, dev: !!m.dev, optional: !!m.optional, resolved: m.resolved, integrity: m.integrity, hasInstallScript: !!m.hasInstallScript };
-            const manifest = path.join(p, 'package.json');
-            if (fs.existsSync(manifest)) {
-              const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-              row.installedVersion = pkg.version;
-              row.lifecycle = Object.fromEntries(Object.entries(pkg.scripts || {}).filter(([k]) => /^(preinstall|install|postinstall|prepare|prepublish|preprepare|postprepare)$/.test(k)));
-              if (fs.existsSync(path.join(p,'binding.gyp')) && !row.lifecycle.preinstall && !row.lifecycle.install) row.implicitNativeBuild = true;
-              if (Object.keys(row.lifecycle).length || row.implicitNativeBuild) {
-                console.log(JSON.stringify(row, null, 2));
-                for (const cmd of Object.values(row.lifecycle)) {
-                  for (const match of cmd.matchAll(/(?:^|\s)(?:node|nodejs)\s+([\w./-]+\.js)(?=\s|$)/g)) {
-                    const file = path.resolve(p, match[1]);
-                    if (file.startsWith(path.resolve(p) + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
-                      console.log('--- ' + file + ' ---');
-                      console.log(fs.readFileSync(file,'utf8'));
-                    }
-                  }
-                }
-              }
-            } else row.notInstalled = true;
-            inventory.push(row);
-          }
-          fs.writeFileSync('evidence/locked-versions.json',JSON.stringify(inventory,null,2));
-          console.log('Lock entries:', inventory.length, 'installed:', inventory.filter(x=>!x.notInstalled).length);
-          NODE
-      - name: Full npm audit and high severity gate
-        if: always()
-        id: audit
+          npm ci --ignore-scripts --no-audit --no-fund --cache "$RUNNER_TEMP/clean-candidate-cache" 2>&1 | tee evidence/npm-ci.log
+          sha256sum -c evidence/input-sha256.txt
+      - name: Audit candidate
+        if: success()
         run: |
           set +e
-          npm audit --json --registry=https://registry.npmjs.org/ --cache "$RUNNER_TEMP/audit-npm-cache" > evidence/audit.json 2> evidence/audit-stderr.txt
+          npm audit --json > evidence/audit.json 2> evidence/audit-stderr.txt
           json_status=$?
-          npm run audit:security -- --registry=https://registry.npmjs.org/ --cache "$RUNNER_TEMP/audit-npm-cache" > evidence/audit-security.log 2>&1
+          npm run audit:security > evidence/audit-security.log 2>&1
           gate_status=$?
           printf 'npm audit --json exit=%s\nnpm run audit:security exit=%s\n' "$json_status" "$gate_status" | tee evidence/audit-exit-codes.txt
+          echo 'BEGIN_CANDIDATE_AUDIT'
           cat evidence/audit.json
+          echo 'END_CANDIDATE_AUDIT'
           cat evidence/audit-stderr.txt
           cat evidence/audit-security.log
-          node -e 'const a=require("./evidence/audit.json");if(a.error||!a.metadata||!a.metadata.vulnerabilities)process.exit(2)'
-          if [ "$?" -ne 0 ]; then exit 2; fi
+          node -e 'const a=require("./evidence/audit.json");if(a.error||!a.metadata||!a.metadata.vulnerabilities)process.exit(2);if(["electron","brace-expansion","undici"].some(k=>a.vulnerabilities[k]))process.exit(3);if(a.metadata.vulnerabilities.high||a.metadata.vulnerabilities.critical)process.exit(4)'
+          result=$?
+          if [ "$result" -ne 0 ]; then exit "$result"; fi
           exit "$gate_status"
-      - name: Retain complete audit evidence
+      - name: Retain candidate and evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pr8-audit-9363550
+          name: pr8-remediation-candidate
           path: evidence/
           if-no-files-found: error
           retention-days: 30
-      - name: Require successful script-disabled install
-        if: always() && steps.install.outcome != 'success'
-        run: exit 1

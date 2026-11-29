@@ -1251,6 +1251,7 @@ async function dispatchUserMessage(chatId, text, attachments) {
   const fork = chat.forkSession || undefined;
   chat.forkSession = false;
 
+  await window.lingui.upsertChat(chat);
   const res = await window.lingui.sendMessage(chatId, text, {
     cwd: chat.cwd,
     model: chat.model,

@@ -5,6 +5,7 @@
 
 const { BrowserWindow, screen, desktopCapturer, ipcMain } = require('electron');
 const path = require('path');
+const { registerWindow, guardedListener } = require('./ipcSecurity');
 const { lockWindow } = require('./windowSecurity');
 
 const DEFAULT_SCREENSHOT_ACCELERATOR = 'Control+Shift+S';
@@ -65,10 +66,10 @@ async function captureRegion(hostWindow) {
       }
     };
 
-    const onSelection = (evt, rectCss) => {
+    const onSelection = guardedListener('overlay:selection', (evt, rectCss) => {
       if (settled) return;
       const info = overlayInfo.get(evt.sender.id);
-      if (!info || !rectCss || rectCss.width < 3 || rectCss.height < 3) return;
+      if (!info || rectCss.x + rectCss.width > info.display.bounds.width || rectCss.y + rectCss.height > info.display.bounds.height) return;
       settled = true;
       const { display, source } = info;
       const scale = display.scaleFactor || 1;
@@ -89,14 +90,14 @@ async function captureRegion(hostWindow) {
       const cropped = img.crop(cropRect);
       cleanup();
       resolve({ ok: true, dataUrl: cropped.toDataURL() });
-    };
+    });
 
-    const onCancel = () => {
-      if (settled) return;
+    const onCancel = guardedListener('overlay:cancel', (evt) => {
+      if (settled || !overlayInfo.has(evt.sender.id)) return;
       settled = true;
       cleanup();
       resolve({ ok: false, canceled: true });
-    };
+    });
 
     ipcMain.on('overlay:selection', onSelection);
     ipcMain.on('overlay:cancel', onCancel);
@@ -126,6 +127,7 @@ async function captureRegion(hostWindow) {
         },
       });
       overlay.setAlwaysOnTop(true, 'screen-saver');
+      registerWindow(overlay, 'overlay');
       lockWindow(overlay);
       overlay.loadFile(path.join(__dirname, '..', 'renderer', 'overlay.html'));
       overlay.once('ready-to-show', () => overlay.show());

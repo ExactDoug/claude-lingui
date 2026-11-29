@@ -6,6 +6,7 @@ const https = require('https');
 const { execFile } = require('child_process');
 
 const { registerWindow, guardedHandle, guardedListener } = require('./ipcSecurity');
+const { matchesSessionContext, TerminalOwners } = require('./ipcLifecycle');
 const { lockWindow, openSafeExternal } = require('./windowSecurity');
 const { Store } = require('./store');
 const { SessionManager } = require('./claudeSession');
@@ -50,7 +51,7 @@ let isQuitting = false;
 const manager = new SessionManager();
 const authManager = new AuthManager();
 const ptyManager = new PtyManager();
-const terminalOwners = new Map();
+const terminalOwners = new TerminalOwners();
 
 const CLAUDE_BIN = process.env.CLAUDE_LINGUI_BIN || 'claude';
 
@@ -305,9 +306,9 @@ guardedHandle(ipcMain, 'store:delete-chat', (_evt, id) => {
 
 guardedHandle(ipcMain, 'session:has-active', (_evt, localId) => manager.has(localId));
 
-guardedHandle(ipcMain, 'session:send', (_evt, { localId, text, opts }) => {
+guardedHandle(ipcMain, 'session:send', (evt, { localId, text, opts }) => {
   const chat = store.getChat(localId);
-  if (!chat || chat.cwd !== opts.cwd || (chat.model || 'default') !== (opts.model || 'default') || (chat.permissionMode || 'ask') !== (opts.permissionMode || 'ask') || (chat.sessionId || undefined) !== opts.resumeSessionId || (chat.mode === 'cloud' ? (chat.cloudTarget || chat.sessionId) : undefined) !== opts.cloudTarget) return { ok: false, error: 'Invalid chat/session context.' };
+  if (!matchesSessionContext(chat, opts)) return { ok: false, error: 'Invalid chat/session context.' };
   if (opts && opts.cloudTarget) {
     manager.sendCloud(localId, text, opts, {
       onEvent: (evt) => broadcast('session:event', { localId, evt }),
@@ -317,6 +318,16 @@ guardedHandle(ipcMain, 'session:send', (_evt, { localId, text, opts }) => {
   }
 
   if (!manager.has(localId)) {
+    // Renderer confirmation is not an authorization boundary.
+    if (opts.permissionMode === 'bypassPermissions') {
+      const win = BrowserWindow.fromWebContents(evt.sender);
+      if (!win || win.isDestroyed() || dialog.showMessageBoxSync(win, {
+        type: 'warning', title: 'Confirm full access',
+        message: 'Allow Claude to run commands and edit files without approval?',
+        detail: opts.cwd, buttons: ['Cancel', 'Allow full access'],
+        defaultId: 0, cancelId: 0, noLink: true,
+      }) !== 1) return { ok: false, error: 'Full access was not authorized.' };
+    }
     manager.create(localId, opts, {
       onEvent: (evt) => {
         broadcast('session:event', { localId, evt });
@@ -703,39 +714,48 @@ guardedHandle(ipcMain, 'app:check-update', () => {
 guardedHandle(ipcMain, 'terminal:start', (evt, { id, mode, targetId, cwd, cols, rows }) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
   if (terminalOwners.has(id) || (mode === 'attach' && !targetId)) return { ok: false, error: 'Invalid terminal session.' };
-  terminalOwners.set(id, evt.sender);
-  evt.sender.once('destroyed', () => { if (terminalOwners.get(id) === evt.sender) { terminalOwners.delete(id); ptyManager.kill(id); } });
   let args;
   if (mode === 'attach') args = ['attach', targetId];
   else if (mode === 'remote-control') args = ['--remote-control'];
   else args = [];
 
-  ptyManager.spawn(
-    id,
-    { command: CLAUDE_BIN, args, cwd: cwd || os.homedir(), cols, rows },
-    {
-      onData: (data) => win && !win.isDestroyed() && win.webContents.send('terminal:data', { id, data }),
-      onExit: (info) => { terminalOwners.delete(id); if (win && !win.isDestroyed()) win.webContents.send('terminal:exit', { id, info }); },
+  const record = terminalOwners.reserve(id, evt.sender, terminalId => ptyManager.kill(terminalId));
+  if (!record) return { ok: false, error: 'Invalid terminal session.' };
+  try {
+    const proc = ptyManager.spawn(
+      id,
+      { command: CLAUDE_BIN, args, cwd: cwd || os.homedir(), cols, rows },
+      {
+        onData: (data) => terminalOwners.current(record) && win && !win.isDestroyed() && win.webContents.send('terminal:data', { id, data }),
+        onExit: (info) => {
+          if (terminalOwners.release(record) && win && !win.isDestroyed()) win.webContents.send('terminal:exit', { id, info });
+        },
+      }
+    );
+    if (!proc) {
+      terminalOwners.release(record);
+      return { ok: false, error: 'Terminal process failed to start.' };
     }
-  );
-  return { ok: true };
+    return { ok: true };
+  } catch (err) {
+    if (terminalOwners.release(record)) ptyManager.kill(id);
+    return { ok: false, error: String(err.message || err) };
+  }
 });
 
 guardedHandle(ipcMain, 'terminal:write', (evt, { id, data }) => {
-  if (terminalOwners.get(id) !== evt.sender) return { ok: false, error: 'Invalid terminal owner.' };
+  if (!terminalOwners.owns(id, evt.sender)) return { ok: false, error: 'Invalid terminal owner.' };
   ptyManager.write(id, data);
   return { ok: true };
 });
 
 guardedHandle(ipcMain, 'terminal:resize', (evt, { id, cols, rows }) => {
-  if (terminalOwners.get(id) !== evt.sender) return { ok: false, error: 'Invalid terminal owner.' };
+  if (!terminalOwners.owns(id, evt.sender)) return { ok: false, error: 'Invalid terminal owner.' };
   ptyManager.resize(id, cols, rows);
   return { ok: true };
 });
 
 guardedHandle(ipcMain, 'terminal:stop', (evt, id) => {
-  if (terminalOwners.get(id) !== evt.sender) return { ok: false, error: 'Invalid terminal owner.' };
-  terminalOwners.delete(id);
-  ptyManager.kill(id);
+  if (!terminalOwners.stop(id, evt.sender)) return { ok: false, error: 'Invalid terminal owner.' };
   return { ok: true };
 });

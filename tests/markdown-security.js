@@ -13,6 +13,12 @@ const markdown = [
   '',
   '<a href="data:text/html,<script>alert(1)</script>" target="_blank">data</a>',
   '',
+  '<a href="https://example.com/t" target="_blank">tab</a>',
+  '',
+  '<form><math><mtext></form><form><mglyph><style></math><img src onerror=alert(1)>',
+  '',
+  '<noscript><p title="</noscript><img src=x onerror=alert(1)>">',
+  '',
   '[safe](https://example.com/ok)',
   '',
   '```js',
@@ -31,7 +37,9 @@ function inspectInRenderer(md) {
   const unsafe = !!root.querySelector('script') || all.some((el) => Array.from(el.attributes).some((a) =>
     /^on/i.test(a.name) || (/^(href|src|xlink:href|action)$/i.test(a.name) && badUrl.test(a.value))));
   const safeLink = !!root.querySelector('a[href="https://example.com/ok"]');
-  return { heading: !!root.querySelector('h1'), code: !!root.querySelector('pre code'), safeLink, unsafe };
+  const targeted = Array.from(root.querySelectorAll('a[target]'));
+  const relOk = targeted.length > 0 && targeted.every((a) => /\bnoopener\b/i.test(a.getAttribute('rel') || ''));
+  return { heading: !!root.querySelector('h1'), code: !!root.querySelector('pre code'), safeLink, relOk, unsafe };
 }
 
 app.whenReady().then(async () => {
@@ -44,7 +52,7 @@ app.whenReady().then(async () => {
     const result = await win.webContents.executeJavaScript(
       `(${inspectInRenderer.toString()})(${JSON.stringify(markdown)})`
     );
-    assert.deepEqual(result, { heading: true, code: true, safeLink: true, unsafe: false });
+    assert.deepEqual(result, { heading: true, code: true, safeLink: true, relOk: true, unsafe: false });
     console.log('Markdown security smoke test passed');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }

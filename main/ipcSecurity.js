@@ -57,7 +57,7 @@ add('auth:login-start', oneOf('claudeai','console'));
 add('auth:login-submit-code', nonempty);
 add('shell:open-external', nonempty);
 add('shell:open-path shell:show-in-folder fs:list-files fs:read-claude-md tools:project-sessions', absolute);
-add('dialog:choose-directory', optional(absolute));
+add('dialog:choose-directory', v => v == null || v === '' || absolute(v));
 add('project:create-directory', shape({ parentDir: absolute, name: nonempty }));
 add('store:set-settings', settings);
 add('store:upsert-chat', chat);
@@ -91,15 +91,23 @@ function roleFor(channel) {
 function allowed(event, channel, args) {
   return trustedSender(event, roleFor(channel)) && validPayload(channel, args);
 }
+// Opt-in diagnostics: logs only channel and frame URL (never payloads) when LINGUI_DEBUG_IPC is set.
+function logRejected(event, channel) {
+  if (!process.env.LINGUI_DEBUG_IPC) return;
+  try {
+    const entry = trusted.get(event && event.sender);
+    console.warn('[ipc] rejected', channel, 'frame:', event && event.senderFrame && event.senderFrame.url, 'expected:', entry && entry.url);
+  } catch {}
+}
 function guardedHandle(ipc, channel, handler) {
   if (!Object.hasOwn(schemas, channel)) throw new Error('Missing IPC schema: ' + channel);
   ipc.handle(channel, (event, ...args) => {
-    if (!allowed(event, channel, args)) throw new Error('Rejected IPC request: ' + channel);
+    if (!allowed(event, channel, args)) { logRejected(event, channel); throw new Error('Rejected IPC request: ' + channel); }
     return handler(event, ...args);
   });
 }
 function guardedListener(channel, handler) {
   if (!Object.hasOwn(schemas, channel)) throw new Error('Missing IPC schema: ' + channel);
-  return (event, ...args) => { if (allowed(event, channel, args)) return handler(event, ...args); };
+  return (event, ...args) => { if (allowed(event, channel, args)) return handler(event, ...args); logRejected(event, channel); };
 }
 module.exports = { registerWindow, trustedSender, validPayload, guardedHandle, guardedListener };

@@ -76,6 +76,7 @@ add('terminal:write', shape({ id, data: text }));
 add('terminal:resize', shape({ id, cols: int, rows: int }));
 add('overlay:selection', shape({ x: v => Number.isFinite(v) && v >= 0, y: v => Number.isFinite(v) && v >= 0, width: v => Number.isFinite(v) && v >= 3, height: v => Number.isFinite(v) && v >= 3 }));
 function validPayload(channel, args) {
+  if (!Object.hasOwn(schemas, channel)) return false;
   const checks = schemas[channel];
   return !!checks && args.length === checks.length && checks.every((check,i) => check(args[i]));
 }

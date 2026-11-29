@@ -112,7 +112,7 @@ function scheduleSave(chatId) {
     chatId,
     setTimeout(() => {
       const chat = chats.get(chatId);
-      if (chat) window.lingui.upsertChat(chat);
+      if (chat) window.lingui.upsertChat(chat).catch(err => console.error('Failed to save chat:', err));
     }, 350)
   );
 }
@@ -398,7 +398,7 @@ function wirePermissionActions(node, block) {
   if (resolved) {
     statusEl.classList.toggle('allowed', block.status === 'allowed');
     statusEl.classList.toggle('denied', block.status === 'denied');
-    statusEl.textContent = block.status === 'allowed' ? '✓ Allowed' : '✕ Denied';
+    statusEl.textContent = block.status === 'expired' ? 'Expired (original chat)' : block.status === 'allowed' ? '✓ Allowed' : '✕ Denied';
     return;
   }
 
@@ -1125,13 +1125,6 @@ async function sendFromWelcome() {
   const model = document.getElementById('welcomeModelSelect').value;
   const permissionMode = document.getElementById('welcomePermSelect').value;
 
-  if (permissionMode === 'bypassPermissions' && welcomeMode !== 'cloud') {
-    const ok = confirm(
-      'Full access mode lets Claude run commands and edit files without asking for approval. Only use this in a directory you trust.\n\nContinue?'
-    );
-    if (!ok) return;
-  }
-
   let chat;
 
   if (welcomeMode === 'cloud') {
@@ -1251,19 +1244,26 @@ async function dispatchUserMessage(chatId, text, attachments) {
   const fork = chat.forkSession || undefined;
   chat.forkSession = false;
 
-  await window.lingui.upsertChat(chat);
-  const res = await window.lingui.sendMessage(chatId, text, {
-    cwd: chat.cwd,
-    model: chat.model,
-    permissionMode: chat.permissionMode,
-    resumeSessionId: chat.sessionId || undefined,
-    fork,
-    cloudTarget: chat.mode === 'cloud' ? chat.cloudTarget || chat.sessionId : undefined,
-    attachments: atts.length ? atts.map(attachmentForIpc) : undefined,
-  });
+  let res;
+  try {
+    await window.lingui.upsertChat(chat);
+    res = await window.lingui.sendMessage(chatId, text, {
+      cwd: chat.cwd,
+      model: chat.model,
+      permissionMode: chat.permissionMode,
+      resumeSessionId: chat.sessionId || undefined,
+      fork,
+      cloudTarget: chat.mode === 'cloud' ? chat.cloudTarget || chat.sessionId : undefined,
+      attachments: atts.length ? atts.map(attachmentForIpc) : undefined,
+    });
+  } catch (err) {
+    res = { ok: false, error: String(err.message || err) };
+  }
 
   if (!res.ok) {
     chat.busy = false;
+    if (fork && !(await window.lingui.hasActiveSession(chatId).catch(() => true))) chat.forkSession = true;
+    scheduleSave(chatId);
     if (chatId === activeChatId) {
       updateComposerBusyState(chat);
       showBanner(res.error || 'Failed to reach the Claude CLI.', true, () => dispatchUserMessage(chatId, text, attachments));
@@ -2665,7 +2665,11 @@ async function branchActiveChat() {
   newChat.title = (chat.title || 'New chat') + ' (branch)';
   newChat.sessionId = chat.sessionId;
   newChat.forkSession = true;
-  newChat.blocks = structuredClone(chat.blocks);
+  newChat.blocks = structuredClone(chat.blocks).map(block => {
+    if (Object.hasOwn(block, 'chatId')) block.chatId = newChat.id;
+    if ((block.kind === 'permission' || block.kind === 'plan') && block.status === 'pending') block.status = 'expired';
+    return block;
+  });
   await window.lingui.upsertChat(newChat);
   await openChat(newChat.id);
 }

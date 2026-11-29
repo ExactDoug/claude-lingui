@@ -60,7 +60,7 @@ add('store:set-settings', settings);
 add('store:upsert-chat', chat);
 add('store:get-chat store:delete-chat session:has-active session:stop terminal:stop', id);
 add('session:send', shape({ localId: id, text, opts: options }));
-add('session:permission-respond', shape({ localId: id, requestId: id, decision: oneOf('allow','deny'), extra: optional(shape({message: optional(text)})) }));
+add('session:permission-respond', shape({ localId: id, requestId: id, decision: oneOf('allow','deny'), extra: optional(shape({message: optional(text), updatedInput: optional(v => object(v) && json(v))})) }));
 add('tray:set-hotkey screenshot:set-hotkey quickcapture:set-hotkey', optional(v => str(v, 256)));
 add('quickcapture:submit', text);
 add('fs:write-claude-md', shape({ cwd: absolute, text }));

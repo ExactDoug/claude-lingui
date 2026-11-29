@@ -4,7 +4,7 @@ const path = require('node:path');
 
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, webPreferences: {
-    preload: path.join(__dirname, '../main/preload.js'), contextIsolation: true, nodeIntegration: false
+    preload: path.join(__dirname, '../main/preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false
   } });
   try {
     await win.loadURL('about:blank');

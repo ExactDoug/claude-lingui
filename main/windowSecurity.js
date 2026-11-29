@@ -11,7 +11,8 @@ function safeExternalUrl(value) {
 }
 
 async function openSafeExternal(shell, value) {
-  const url = safeExternalUrl(value);
+  // Trim surrounding whitespace (e.g. trailing newline from CLI output) before strict validation.
+  const url = safeExternalUrl(typeof value === 'string' ? value.trim() : value);
   if (!url) return { ok: false, error: 'Only valid HTTPS URLs are allowed.' };
   try { await shell.openExternal(url); return { ok: true }; }
   catch { return { ok: false, error: 'Unable to open external URL.' }; }

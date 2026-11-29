@@ -14,6 +14,9 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_PENDING = 32;
+
 class PermissionBridge {
   constructor(onRequest) {
     this.onRequest = onRequest; // (request) => void — caller answers via respond()
@@ -46,7 +49,7 @@ class PermissionBridge {
           socket.end();
           return;
         }
-        if (!msg || typeof msg.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(msg.id) || this.pending.has(msg.id) || typeof msg.tool_name !== 'string' || !msg.input || typeof msg.input !== 'object' || Array.isArray(msg.input)) { socket.destroy(); return; }
+        if (!msg || typeof msg.id !== 'string' || !UUID_RE.test(msg.id) || this.pending.has(msg.id) || this.pending.size >= MAX_PENDING || typeof msg.tool_name !== 'string' || !msg.input || typeof msg.input !== 'object' || Array.isArray(msg.input)) { socket.destroy(); return; }
         requestId = msg.id;
         this.pending.set(requestId, socket);
         this.onRequest({ id: msg.id, toolName: msg.tool_name, input: msg.input, permissionSuggestions: msg.permission_suggestions });

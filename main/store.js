@@ -5,6 +5,8 @@
 const fs = require('fs');
 const path = require('path');
 
+const VALID_MODES = ['ask', 'default', 'acceptEdits', 'plan'];
+
 // Only remove the derived field on chat blocks, not identically named
 // properties inside tool input or user-authored content.
 function stripRenderedHtml(chat) {
@@ -30,10 +32,32 @@ class Store {
       if (!data || typeof data !== 'object' || Array.isArray(data)) return { settings: {}, chats: {} };
       const chats = data.chats && typeof data.chats === 'object' && !Array.isArray(data.chats) ? data.chats : {};
       data.chats = Object.fromEntries(Object.entries(chats).map(([id, chat]) => [id, stripRenderedHtml(chat)]));
-      return data;
+      return this._normalizeLegacyModes(data);
     } catch {
       return { settings: {}, chats: {} };
     }
+  }
+
+  // Legacy data may hold bypassPermissions (or other removed modes). Fall back
+  // to 'ask' so those chats still pass IPC validation instead of getting stuck.
+  _normalizeLegacyModes(data) {
+    if (!data || typeof data !== 'object') return { settings: {}, chats: {} };
+    if (!data.settings || typeof data.settings !== 'object') data.settings = {};
+    if (!data.chats || typeof data.chats !== 'object') data.chats = {};
+    let migrated = false;
+    const bad = (m) => m !== undefined && m !== null && !VALID_MODES.includes(m);
+    if (bad(data.settings.lastPermissionMode)) {
+      data.settings.lastPermissionMode = 'ask';
+      migrated = true;
+    }
+    for (const chat of Object.values(data.chats)) {
+      if (chat && typeof chat === 'object' && bad(chat.permissionMode)) {
+        chat.permissionMode = 'ask';
+        migrated = true;
+      }
+    }
+    if (migrated) data.settings.legacyPermissionModeMigrated = true;
+    return data;
   }
 
   _save() {

@@ -129,10 +129,17 @@ test('PTY delayed exit cannot delete replacement; spawn failure leaves no proces
   assert.equal(failing.sessions.has(id),false);
 });
 
-test('every channel invoked by preload.js has an IPC schema', () => {
-  const src = require('node:fs').readFileSync(path.join(__dirname, '../main/preload.js'), 'utf8');
-  const channels = [...src.matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map(m => m[1]);
-  assert.ok(channels.length > 40);
+test('every channel used by any preload script has an IPC schema', () => {
+  const fs = require('node:fs');
+  const dir = path.join(__dirname, '../main');
+  const preloads = fs.readdirSync(dir).filter(f => /preload.*\.js$/i.test(f));
+  assert.ok(preloads.includes('preload.js'));
+  const channels = new Set();
+  for (const file of preloads) {
+    const src = fs.readFileSync(path.join(dir, file), 'utf8');
+    for (const m of src.matchAll(/ipcRenderer\.(?:invoke|send|sendSync)\(\s*['"]([^'"]+)['"]/g)) channels.add(m[1]);
+  }
+  assert.ok(channels.size > 40);
   for (const channel of channels) assert.doesNotThrow(() => guardedListener(channel, () => {}), channel);
   assert.throws(() => guardedListener('not:a-channel', () => {}));
 });

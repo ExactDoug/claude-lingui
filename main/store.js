@@ -5,6 +5,17 @@
 const fs = require('fs');
 const path = require('path');
 
+// Only remove the derived field on chat blocks, not identically named
+// properties inside tool input or user-authored content.
+function stripRenderedHtml(chat) {
+  if (!chat || !Array.isArray(chat.blocks)) return chat;
+  return { ...chat, blocks: chat.blocks.map(block => {
+    if (!block || typeof block !== 'object' || !Object.hasOwn(block, '_renderedHtml')) return block;
+    const { _renderedHtml, ...source } = block;
+    return source;
+  }) };
+}
+
 class Store {
   constructor(app) {
     this.dir = app.getPath('userData');
@@ -15,7 +26,11 @@ class Store {
   _load() {
     try {
       const raw = fs.readFileSync(this.file, 'utf-8');
-      return JSON.parse(raw);
+      const data = JSON.parse(raw);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return { settings: {}, chats: {} };
+      const chats = data.chats && typeof data.chats === 'object' && !Array.isArray(data.chats) ? data.chats : {};
+      data.chats = Object.fromEntries(Object.entries(chats).map(([id, chat]) => [id, stripRenderedHtml(chat)]));
+      return data;
     } catch {
       return { settings: {}, chats: {} };
     }
@@ -51,7 +66,7 @@ class Store {
   }
 
   upsertChat(chat) {
-    this.data.chats[chat.id] = { ...this.data.chats[chat.id], ...chat, updatedAt: Date.now() };
+    this.data.chats[chat.id] = stripRenderedHtml({ ...this.data.chats[chat.id], ...chat, updatedAt: Date.now() });
     this._save();
     return this.data.chats[chat.id];
   }

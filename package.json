@@ -12,7 +12,8 @@
     "dist": "npm run pack:linux && npm run package:deb && npm run package:pacman",
     "dist:fpm": "electron-builder --linux deb pacman",
     "audit:security": "npm audit --audit-level=high",
-    "test:markdown-security": "electron tests/markdown-security.js"
+    "test:markdown-security": "electron tests/markdown-security.js",
+    "test:security": "node --test tests/*.test.js"
   },
   "keywords": [
     "claude",

@@ -27,6 +27,7 @@ const optional = check => v => v == null || check(v);
 const oneOf = (...values) => v => values.includes(v);
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
 const unsafeKey = k => ['__proto__', 'constructor', 'prototype'].includes(k);
+const MAX_ARRAY_LENGTH = 100000;
 // Bound structured input and reject prototype-bearing keys before persistence.
 function json(value) {
   let remaining = 128 * 1024 * 1024, nodes = 500000;
@@ -35,7 +36,7 @@ function json(value) {
     if (typeof v === 'string') { remaining -= v.length; return remaining >= 0; }
     if (v == null || typeof v === 'boolean') return true;
     if (typeof v === 'number') return Number.isFinite(v);
-    if (Array.isArray(v)) return v.every(x => walk(x, depth + 1));
+    if (Array.isArray(v)) return v.length <= MAX_ARRAY_LENGTH && v.every(x => walk(x, depth + 1));
     return object(v) && Object.entries(v).every(([k,x]) => !unsafeKey(k) && walk(x, depth + 1));
   }
   return walk(value, 0);
@@ -43,10 +44,13 @@ function json(value) {
 const shape = schema => v => object(v) && Object.keys(v).every(k => Object.hasOwn(schema,k)) && Object.entries(schema).every(([k, check]) => check(v[k]));
 const mode = oneOf('ask','default','acceptEdits','plan');
 const attachment = shape({ kind: oneOf('image','pdf','text'), mediaType: optional(nonempty), name: optional(nonempty), textContent: optional(text), base64Data: optional(v => str(v, 48 * 1024 * 1024)) });
-const attachments = v => Array.isArray(v) && v.length <= 40 && v.every(a => attachment(a) && (a.kind === 'text' ? text(a.textContent) : typeof a.base64Data === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(a.base64Data)));
+const MAX_ATTACHMENT_TOTAL = 128 * 1024 * 1024;
+const attachmentSize = a => object(a) ? (typeof a.base64Data === 'string' ? a.base64Data.length : 0) + (typeof a.textContent === 'string' ? a.textContent.length : 0) : 0;
+const attachments = v => Array.isArray(v) && v.length <= 40 && v.reduce((n, a) => n + attachmentSize(a), 0) <= MAX_ATTACHMENT_TOTAL && v.every(a => attachment(a) && (a.kind === 'text' ? text(a.textContent) : typeof a.base64Data === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(a.base64Data)));
 const options = shape({ cwd: absolute, model: optional(arg), permissionMode: optional(mode), resumeSessionId: optional(arg), fork: optional(bool), cloudTarget: optional(arg), attachments: optional(attachments) });
 const settings = shape({ lastOpenChatId: optional(id), lastNewProjectLocation: optional(absolute), lastCwd: optional(absolute), lastModel: optional(arg), lastPermissionMode: optional(mode), theme: optional(nonempty), accentColor: optional(nonempty), projectDefaults: optional(v => object(v) && json(v)) });
-const chat = v => object(v) && id(v.id) && absolute(v.cwd) && optional(arg)(v.model) && optional(mode)(v.permissionMode) && optional(arg)(v.sessionId) && Array.isArray(v.blocks) && v.blocks.every(b => object(b) && id(b.id) && nonempty(b.kind) && (!Object.hasOwn(b,'chatId') || b.chatId === v.id)) && json(v);
+// Block chatId may reference a source chat on chats branched before this PR; it is only required to be a well-formed id.
+const chat = v => object(v) && id(v.id) && absolute(v.cwd) && optional(arg)(v.model) && optional(mode)(v.permissionMode) && optional(arg)(v.sessionId) && Array.isArray(v.blocks) && v.blocks.length <= MAX_ARRAY_LENGTH && v.blocks.every(b => object(b) && nonempty(b.id) && nonempty(b.kind) && (!Object.hasOwn(b,'chatId') || id(b.chatId))) && json(v);
 const schemas = {};
 function add(channels, ...checks) { for (const channel of channels.split(' ')) schemas[channel] = checks; }
 add('cli:check auth:status auth:logout auth:login-cancel fs:home-dir store:get-settings store:list-chats screenshot:capture tools:mcp-list tools:plugin-list tools:agents-list find:stop window:new app:get-login-item app:check-update quickcapture:cancel overlay:cancel');
@@ -54,7 +58,7 @@ add('auth:login-start', oneOf('claudeai','console'));
 add('auth:login-submit-code', nonempty);
 add('shell:open-external', nonempty);
 add('shell:open-path shell:show-in-folder fs:list-files fs:read-claude-md tools:project-sessions', absolute);
-add('dialog:choose-directory', optional(absolute));
+add('dialog:choose-directory', v => v == null || v === '' || absolute(v));
 add('project:create-directory', shape({ parentDir: absolute, name: nonempty }));
 add('store:set-settings', settings);
 add('store:upsert-chat', chat);
@@ -88,15 +92,23 @@ function roleFor(channel) {
 function allowed(event, channel, args) {
   return trustedSender(event, roleFor(channel)) && validPayload(channel, args);
 }
+// Opt-in diagnostics: logs only channel and frame URL (never payloads) when LINGUI_DEBUG_IPC is set.
+function logRejected(event, channel) {
+  if (!process.env.LINGUI_DEBUG_IPC) return;
+  try {
+    const entry = trusted.get(event && event.sender);
+    console.warn('[ipc] rejected', channel, 'frame:', event && event.senderFrame && event.senderFrame.url, 'expected:', entry && entry.url);
+  } catch {}
+}
 function guardedHandle(ipc, channel, handler) {
   if (!Object.hasOwn(schemas, channel)) throw new Error('Missing IPC schema: ' + channel);
   ipc.handle(channel, (event, ...args) => {
-    if (!allowed(event, channel, args)) throw new Error('Rejected IPC request: ' + channel);
+    if (!allowed(event, channel, args)) { logRejected(event, channel); throw new Error('Rejected IPC request: ' + channel); }
     return handler(event, ...args);
   });
 }
 function guardedListener(channel, handler) {
   if (!Object.hasOwn(schemas, channel)) throw new Error('Missing IPC schema: ' + channel);
-  return (event, ...args) => { if (allowed(event, channel, args)) return handler(event, ...args); };
+  return (event, ...args) => { if (allowed(event, channel, args)) return handler(event, ...args); logRejected(event, channel); };
 }
 module.exports = { registerWindow, trustedSender, validPayload, guardedHandle, guardedListener };

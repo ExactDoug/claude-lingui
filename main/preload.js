@@ -125,7 +125,6 @@ contextBridge.exposeInMainWorld('lingui', {
   agentsStop: (id) => ipcRenderer.invoke('tools:agents-stop', id),
   agentsRemove: (id) => ipcRenderer.invoke('tools:agents-remove', id),
   projectSessions: (cwd) => ipcRenderer.invoke('tools:project-sessions', cwd),
-  openPreview: (title, html) => ipcRenderer.invoke('preview:open', { title, html }),
 
   // --- Open/reveal a file the CLI touched ---
   openPath: (filePath) => ipcRenderer.invoke('shell:open-path', filePath),

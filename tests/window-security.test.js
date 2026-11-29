@@ -10,6 +10,14 @@ test('external URLs are restricted to valid HTTPS', async () => {
   assert.equal((await openSafeExternal(shell, 'file:///tmp/a')).ok, false);
   assert.deepEqual(calls, ['https://example.com/path']);
 });
+test('openSafeExternal trims surrounding whitespace but rejects embedded whitespace', async () => {
+  const calls = [];
+  const shell = { openExternal: async url => calls.push(url) };
+  assert.equal((await openSafeExternal(shell, '  https://example.com/login\n')).ok, true);
+  assert.equal((await openSafeExternal(shell, 'https://example.com/a b')).ok, false);
+  assert.equal((await openSafeExternal(shell, ' file:///tmp/a\n')).ok, false);
+  assert.deepEqual(calls, ['https://example.com/login']);
+});
 test('navigation, redirects, frames, webviews and permissions are denied', () => {
   const handlers = {};
   const session = { setPermissionRequestHandler(fn) { handlers.request = fn; }, setPermissionCheckHandler(fn) { handlers.check = fn; } };

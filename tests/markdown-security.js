@@ -33,7 +33,7 @@ const markdown = [
 // injected via Function.prototype.toString().
 function inspectInRenderer(md) {
   const root = document.createElement('div');
-  root.innerHTML = window.lingui.renderMarkdown(md);
+  root.innerHTML = window.markdown.renderMarkdown(md);
   const all = Array.from(root.querySelectorAll('*'));
   const badUrl = /^\s*(javascript:|data:text\/html)/i;
   const unsafe = !!root.querySelector('script') || all.some((el) => Array.from(el.attributes).some((a) =>
@@ -45,20 +45,22 @@ function inspectInRenderer(md) {
     return /\bnoopener\b/i.test(rel) && /\bnoreferrer\b/i.test(rel);
   });
   const badLinksStripped = Array.from(root.querySelectorAll('a')).filter((a) => /^(bad|data)$/.test(a.textContent.trim())).every((a) => !a.hasAttribute('href'));
-  return { heading: !!root.querySelector('h1'), code: !!root.querySelector('pre code'), safeLink, relOk, badLinksStripped, unsafe };
+  const langRoot = document.createElement('div');
+  langRoot.innerHTML = window.markdown.renderMarkdown(['```<b>x', 'foo', '```'].join('\n'));
+  return { node: typeof require, heading: !!root.querySelector('h1'), code: !!root.querySelector('pre code'), highlighted: !!root.querySelector('pre code span[class^="hljs-"]'), safeLink, relOk, badLinksStripped, unsafe, langInjected: !!langRoot.querySelector('.code-lang b') };
 }
 
 app.whenReady().then(async () => {
-  // sandbox: false matches production (main/main.js); this does not exercise a sandboxed renderer.
+  // Exercise the sandboxed renderer and browser-only Markdown implementation.
   const win = new BrowserWindow({ show: false, webPreferences: {
-    preload: path.join(__dirname, '../main/preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false
+    preload: path.join(__dirname, '../main/preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true
   } });
   try {
-    await win.loadURL('about:blank');
+    await win.loadFile(path.join(__dirname, 'markdown-fixture.html'));
     const result = await win.webContents.executeJavaScript(
       `(${inspectInRenderer.toString()})(${JSON.stringify(markdown)})`
     );
-    assert.deepEqual(result, { heading: true, code: true, safeLink: true, relOk: true, badLinksStripped: true, unsafe: false });
+    assert.deepEqual(result, { node: 'undefined', heading: true, code: true, highlighted: true, safeLink: true, relOk: true, badLinksStripped: true, unsafe: false, langInjected: false });
     console.log('Markdown security smoke test passed');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }

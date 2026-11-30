@@ -121,7 +121,7 @@ async function captureRegion(hostWindow) {
           preload: path.join(__dirname, 'overlayPreload.js'),
           contextIsolation: true,
           nodeIntegration: false,
-          sandbox: false,
+          sandbox: true,
         },
       });
       overlay.setAlwaysOnTop(true, 'screen-saver');

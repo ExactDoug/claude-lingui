@@ -15,6 +15,7 @@
     "test:markdown-security": "electron tests/markdown-security.js",
     "test:ipc-security": "node --test tests/ipc-security.test.js",
     "test:window-security": "node --test tests/window-security.test.js",
+    "test:security": "node --test tests/*.test.js",
     "test": "npm run test:window-security && npm run test:ipc-security && npm run test:markdown-security"
   },
   "keywords": [

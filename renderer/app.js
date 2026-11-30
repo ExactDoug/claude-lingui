@@ -57,6 +57,7 @@ let settings = {};
 const saveTimers = new Map(); // chatId -> timeout handle (debounced persistence)
 const domIndex = new Map(); // blockId -> HTMLElement (active chat only)
 let currentAssistantStackEl = null; // wrapper .assistant-stack for the in-flight turn
+const renderedHtmlCache = new WeakMap(); // derived only from current in-memory sanitizer
 const dirtyTextBlocks = new Set(); // block ids needing a re-render this frame
 let rafScheduled = false;
 let homeDirPath = '';
@@ -242,12 +243,15 @@ function renderBlockNode(block) {
     // freeze actually comes from (measured: ~4.6s on a 1,491-block chat).
     // A finished block's text never changes again, so cache the one-time
     // render and skip straight to the cached HTML from then on.
-    if (!block.streaming && block._renderedHtml !== undefined) {
-      content.innerHTML = block._renderedHtml;
+    const source = typeof block.text === 'string' ? block.text : '';
+    const cached = renderedHtmlCache.get(block);
+    if (!block.streaming && cached && cached.source === source) {
+      content.innerHTML = cached.html;
     } else {
-      const html = window.markdown.renderMarkdown(block.text || '');
+      const html = window.markdown.renderMarkdown(source);
       content.innerHTML = html;
-      if (!block.streaming) block._renderedHtml = html;
+      if (!block.streaming) renderedHtmlCache.set(block, { source, html });
+      else renderedHtmlCache.delete(block);
     }
     if (block.streaming) {
       const cursor = el('span', 'typing-cursor');

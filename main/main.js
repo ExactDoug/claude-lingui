@@ -5,6 +5,8 @@ const fs = require('fs');
 const https = require('https');
 const { execFile } = require('child_process');
 
+const { registerWindow, guardedHandle, guardedListener } = require('./ipcSecurity');
+const { matchesSessionContext, TerminalOwners } = require('./ipcLifecycle');
 const { lockWindow, openSafeExternal } = require('./windowSecurity');
 const { Store } = require('./store');
 const { SessionManager } = require('./claudeSession');
@@ -49,6 +51,7 @@ let isQuitting = false;
 const manager = new SessionManager();
 const authManager = new AuthManager();
 const ptyManager = new PtyManager();
+const terminalOwners = new TerminalOwners();
 
 const CLAUDE_BIN = process.env.CLAUDE_LINGUI_BIN || 'claude';
 
@@ -100,6 +103,7 @@ function createWindow({ isPrimary = false } = {}) {
   windows.add(win);
   if (isPrimary) primaryWindow = win;
 
+  registerWindow(win, 'main');
   lockWindow(win, { openExternal: url => openSafeExternal(shell, url) });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
@@ -193,7 +197,7 @@ app.on('before-quit', () => {
 // CLI availability check
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('cli:check', () => {
+guardedHandle(ipcMain, 'cli:check', () => {
   return new Promise((resolve) => {
     execFile(CLAUDE_BIN, ['--version'], { timeout: 10000 }, (err, stdout) => {
       if (err) {
@@ -209,11 +213,11 @@ ipcMain.handle('cli:check', () => {
 // Native Claude account login (`claude auth ...`)
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('auth:status', () => authManager.status());
+guardedHandle(ipcMain, 'auth:status', () => authManager.status());
 
-ipcMain.handle('auth:logout', () => authManager.logout());
+guardedHandle(ipcMain, 'auth:logout', () => authManager.logout());
 
-ipcMain.handle('auth:login-start', (_evt, method) => {
+guardedHandle(ipcMain, 'auth:login-start', (_evt, method) => {
   authManager.startLogin(method, {
     onOutput: (chunk) => broadcast('auth:login-output', chunk),
     onError: (message) => broadcast('auth:login-error', message),
@@ -222,9 +226,9 @@ ipcMain.handle('auth:login-start', (_evt, method) => {
   return { ok: true };
 });
 
-ipcMain.handle('auth:login-submit-code', (_evt, code) => ({ ok: authManager.submitCode(code) }));
+guardedHandle(ipcMain, 'auth:login-submit-code', (_evt, code) => ({ ok: authManager.submitCode(code) }));
 
-ipcMain.handle('auth:login-cancel', () => {
+guardedHandle(ipcMain, 'auth:login-cancel', () => {
   authManager.cancelLogin();
   return { ok: true };
 });
@@ -233,24 +237,24 @@ ipcMain.handle('auth:login-cancel', () => {
 // Filesystem / dialogs
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('fs:home-dir', () => os.homedir());
+guardedHandle(ipcMain, 'fs:home-dir', () => os.homedir());
 
 // Only ever used for the https:// sign-in URL `claude auth login` prints —
 // reject anything else so renderer-side text can't be turned into an
 // arbitrary-scheme shell.openExternal call.
-ipcMain.handle('shell:open-external', (_evt, url) => openSafeExternal(shell, url));
+guardedHandle(ipcMain, 'shell:open-external', (_evt, url) => openSafeExternal(shell, url));
 
-ipcMain.handle('shell:open-path', async (_evt, filePath) => {
+guardedHandle(ipcMain, 'shell:open-path', async (_evt, filePath) => {
   const err = await shell.openPath(filePath);
   return err ? { ok: false, error: err } : { ok: true };
 });
 
-ipcMain.handle('shell:show-in-folder', (_evt, filePath) => {
+guardedHandle(ipcMain, 'shell:show-in-folder', (_evt, filePath) => {
   shell.showItemInFolder(filePath);
   return { ok: true };
 });
 
-ipcMain.handle('dialog:choose-directory', async (evt, defaultPath) => {
+guardedHandle(ipcMain, 'dialog:choose-directory', async (evt, defaultPath) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
   const result = await dialog.showOpenDialog(win, {
     properties: ['openDirectory', 'createDirectory'],
@@ -264,7 +268,7 @@ ipcMain.handle('dialog:choose-directory', async (evt, defaultPath) => {
 // Creates <parentDir>/<name> (idempotent — a no-op if it already exists as a
 // directory) for the "New project" flow. `name` is sanitized to a plain
 // path segment so it can't escape parentDir via "../" or an absolute path.
-ipcMain.handle('project:create-directory', (_evt, { parentDir, name }) => {
+guardedHandle(ipcMain, 'project:create-directory', (_evt, { parentDir, name }) => {
   const safeName = String(name || '').trim().replace(/[\/\\]+/g, '-').replace(/^\.+/, '');
   if (!parentDir || !safeName) {
     return { ok: false, error: 'A project name and location are required.' };
@@ -286,12 +290,12 @@ ipcMain.handle('project:create-directory', (_evt, { parentDir, name }) => {
 // Persistent store (settings + chat history)
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('store:get-settings', () => store.getSettings());
-ipcMain.handle('store:set-settings', (_evt, patch) => store.setSettings(patch));
-ipcMain.handle('store:list-chats', () => store.listChats());
-ipcMain.handle('store:get-chat', (_evt, id) => store.getChat(id));
-ipcMain.handle('store:upsert-chat', (_evt, chat) => store.upsertChat(chat));
-ipcMain.handle('store:delete-chat', (_evt, id) => {
+guardedHandle(ipcMain, 'store:get-settings', () => store.getSettings());
+guardedHandle(ipcMain, 'store:set-settings', (_evt, patch) => store.setSettings(patch));
+guardedHandle(ipcMain, 'store:list-chats', () => store.listChats());
+guardedHandle(ipcMain, 'store:get-chat', (_evt, id) => store.getChat(id));
+guardedHandle(ipcMain, 'store:upsert-chat', (_evt, chat) => store.upsertChat(chat));
+guardedHandle(ipcMain, 'store:delete-chat', (_evt, id) => {
   manager.destroy(id);
   store.deleteChat(id);
 });
@@ -300,9 +304,11 @@ ipcMain.handle('store:delete-chat', (_evt, id) => {
 // Claude session lifecycle
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('session:has-active', (_evt, localId) => manager.has(localId));
+guardedHandle(ipcMain, 'session:has-active', (_evt, localId) => manager.has(localId));
 
-ipcMain.handle('session:send', (_evt, { localId, text, opts }) => {
+guardedHandle(ipcMain, 'session:send', (evt, { localId, text, opts }) => {
+  const chat = store.getChat(localId);
+  if (!matchesSessionContext(chat, opts)) return { ok: false, error: 'Invalid chat/session context.' };
   if (opts && opts.cloudTarget) {
     manager.sendCloud(localId, text, opts, {
       onEvent: (evt) => broadcast('session:event', { localId, evt }),
@@ -312,6 +318,16 @@ ipcMain.handle('session:send', (_evt, { localId, text, opts }) => {
   }
 
   if (!manager.has(localId)) {
+    // Renderer confirmation is not an authorization boundary.
+    if (opts.permissionMode === 'bypassPermissions') {
+      const win = BrowserWindow.fromWebContents(evt.sender);
+      if (!win || win.isDestroyed() || dialog.showMessageBoxSync(win, {
+        type: 'warning', title: 'Confirm full access',
+        message: 'Allow Claude to run commands and edit files without approval?',
+        detail: opts.cwd, buttons: ['Cancel', 'Allow full access'],
+        defaultId: 0, cancelId: 0, noLink: true,
+      }) !== 1) return { ok: false, error: 'Full access was not authorized.' };
+    }
     manager.create(localId, opts, {
       onEvent: (evt) => {
         broadcast('session:event', { localId, evt });
@@ -364,20 +380,20 @@ ipcMain.handle('session:send', (_evt, { localId, text, opts }) => {
   }
 });
 
-ipcMain.handle('session:stop', (_evt, localId) => {
+guardedHandle(ipcMain, 'session:stop', (_evt, localId) => {
   manager.stop(localId);
   return { ok: true };
 });
 
-ipcMain.handle('session:permission-respond', (_evt, { localId, requestId, decision, extra }) => ({
-  ok: manager.respondPermission(localId, requestId, decision, extra),
+guardedHandle(ipcMain, 'session:permission-respond', (_evt, { localId, requestId, decision, extra }) => ({
+  ok: manager.has(localId) && manager.respondPermission(localId, requestId, decision, extra),
 }));
 
 // ---------------------------------------------------------------------------
 // Tray hotkey
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('tray:set-hotkey', (_evt, accelerator) => {
+guardedHandle(ipcMain, 'tray:set-hotkey', (_evt, accelerator) => {
   store.setSettings({ trayHotkey: accelerator || null });
   return tray ? tray.setHotkey(accelerator) : { ok: true };
 });
@@ -416,12 +432,12 @@ async function runScreenshotCapture(preferredWindow) {
   return result;
 }
 
-ipcMain.handle('screenshot:capture', (evt) => {
+guardedHandle(ipcMain, 'screenshot:capture', (evt) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
   return captureRegion(win);
 });
 
-ipcMain.handle('screenshot:set-hotkey', (_evt, accelerator) => {
+guardedHandle(ipcMain, 'screenshot:set-hotkey', (_evt, accelerator) => {
   store.setSettings({ screenshotHotkey: accelerator || null });
   return registerScreenshotHotkey(accelerator);
 });
@@ -443,19 +459,19 @@ function registerQuickCaptureHotkey(accelerator) {
   return { ok, error: ok ? null : `Couldn't register "${accelerator}" — it may already be in use by another app.` };
 }
 
-ipcMain.handle('quickcapture:set-hotkey', (_evt, accelerator) => {
+guardedHandle(ipcMain, 'quickcapture:set-hotkey', (_evt, accelerator) => {
   store.setSettings({ quickCaptureHotkey: accelerator || null });
   return registerQuickCaptureHotkey(accelerator);
 });
 
 // The popup window only collects text — the primary window's renderer
 // already owns chat creation/session-send, so we just forward it there.
-ipcMain.on('quickcapture:submit', (_evt, text) => {
+ipcMain.on('quickcapture:submit', guardedListener('quickcapture:submit', (_evt, text) => {
   hideQuickCapture();
   if (primaryWindow && !primaryWindow.isDestroyed()) primaryWindow.webContents.send('quickcapture:run', text);
-});
+}));
 
-ipcMain.on('quickcapture:cancel', () => hideQuickCapture());
+ipcMain.on('quickcapture:cancel', guardedListener('quickcapture:cancel', () => hideQuickCapture()));
 
 // ---------------------------------------------------------------------------
 // @-mention file listing, CLAUDE.md editor, chat export
@@ -466,7 +482,7 @@ const IGNORED_DIR_NAMES = new Set(['.git', 'node_modules', '.venv', '__pycache__
 // Flat, depth-limited file listing under `root` for @-mention autocomplete.
 // Deliberately simple (no .gitignore parsing) and capped hard so a huge repo
 // can't stall the picker or balloon memory.
-ipcMain.handle('fs:list-files', (_evt, root) => {
+guardedHandle(ipcMain, 'fs:list-files', (_evt, root) => {
   const results = [];
   const MAX_RESULTS = 2000;
   function walk(dir, depth) {
@@ -496,7 +512,7 @@ ipcMain.handle('fs:list-files', (_evt, root) => {
   return results;
 });
 
-ipcMain.handle('fs:read-claude-md', (_evt, cwd) => {
+guardedHandle(ipcMain, 'fs:read-claude-md', (_evt, cwd) => {
   const file = path.join(cwd, 'CLAUDE.md');
   try {
     return { ok: true, text: fs.readFileSync(file, 'utf-8'), exists: true };
@@ -506,7 +522,7 @@ ipcMain.handle('fs:read-claude-md', (_evt, cwd) => {
   }
 });
 
-ipcMain.handle('fs:write-claude-md', (_evt, { cwd, text }) => {
+guardedHandle(ipcMain, 'fs:write-claude-md', (_evt, { cwd, text }) => {
   try {
     fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), text, 'utf-8');
     return { ok: true };
@@ -519,7 +535,7 @@ ipcMain.handle('fs:write-claude-md', (_evt, { cwd, text }) => {
 // old_string — the same anchor-text approach the Edit tool itself uses, just
 // run in reverse. Fails loudly (rather than guessing) if the file has since
 // changed enough that new_string no longer appears exactly once.
-ipcMain.handle('fs:revert-edit', (_evt, { filePath, oldString, newString }) => {
+guardedHandle(ipcMain, 'fs:revert-edit', (_evt, { filePath, oldString, newString }) => {
   try {
     const content = fs.readFileSync(filePath, 'utf-8');
     const firstIdx = content.indexOf(newString);
@@ -537,7 +553,7 @@ ipcMain.handle('fs:revert-edit', (_evt, { filePath, oldString, newString }) => {
   }
 });
 
-ipcMain.handle('dialog:export-chat', async (evt, { defaultName, markdown }) => {
+guardedHandle(ipcMain, 'dialog:export-chat', async (evt, { defaultName, markdown }) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
   const result = await dialog.showSaveDialog(win, {
     title: 'Export chat',
@@ -557,26 +573,26 @@ ipcMain.handle('dialog:export-chat', async (evt, { defaultName, markdown }) => {
 // Tools panel: MCP servers, plugins, and the machine-wide agents list
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('tools:mcp-list', () => cliTools.mcp.list());
-ipcMain.handle('tools:mcp-add', (_evt, { name, json, scope }) => cliTools.mcp.addJson(name, json, scope));
-ipcMain.handle('tools:mcp-remove', (_evt, name) => cliTools.mcp.remove(name));
+guardedHandle(ipcMain, 'tools:mcp-list', () => cliTools.mcp.list());
+guardedHandle(ipcMain, 'tools:mcp-add', (_evt, { name, json, scope }) => cliTools.mcp.addJson(name, json, scope));
+guardedHandle(ipcMain, 'tools:mcp-remove', (_evt, name) => cliTools.mcp.remove(name));
 
-ipcMain.handle('tools:plugin-list', () => cliTools.plugins.list());
-ipcMain.handle('tools:plugin-enable', (_evt, name) => cliTools.plugins.enable(name));
-ipcMain.handle('tools:plugin-disable', (_evt, name) => cliTools.plugins.disable(name));
+guardedHandle(ipcMain, 'tools:plugin-list', () => cliTools.plugins.list());
+guardedHandle(ipcMain, 'tools:plugin-enable', (_evt, name) => cliTools.plugins.enable(name));
+guardedHandle(ipcMain, 'tools:plugin-disable', (_evt, name) => cliTools.plugins.disable(name));
 
-ipcMain.handle('tools:agents-list', () => cliTools.agents.list());
-ipcMain.handle('tools:agents-stop', (_evt, id) => cliTools.agents.stop(id));
-ipcMain.handle('tools:agents-remove', (_evt, id) => cliTools.agents.remove(id));
+guardedHandle(ipcMain, 'tools:agents-list', () => cliTools.agents.list());
+guardedHandle(ipcMain, 'tools:agents-stop', (_evt, id) => cliTools.agents.stop(id));
+guardedHandle(ipcMain, 'tools:agents-remove', (_evt, id) => cliTools.agents.remove(id));
 
-ipcMain.handle('tools:project-sessions', (_evt, cwd) => cliTools.listProjectSessions(cwd));
+guardedHandle(ipcMain, 'tools:project-sessions', (_evt, cwd) => cliTools.listProjectSessions(cwd));
 
 // ---------------------------------------------------------------------------
 // Live HTML preview — a separate, unsandboxed-by-CSP window (see the
 // renderer-side comment on openPreview for why this isn't an in-app iframe).
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('preview:open', (_evt, { title, html }) => {
+guardedHandle(ipcMain, 'preview:open', (_evt, { title, html }) => {
   const win = new BrowserWindow({
     width: 900,
     height: 700,
@@ -599,14 +615,14 @@ ipcMain.handle('preview:open', (_evt, { title, html }) => {
 // whichever window's renderer asked (each chat view lives in one window).
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('find:start', (evt, { text, forward, findNext }) => {
+guardedHandle(ipcMain, 'find:start', (evt, { text, forward, findNext }) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
   if (!win || !text) return { ok: false };
   win.webContents.findInPage(text, { forward, findNext });
   return { ok: true };
 });
 
-ipcMain.handle('find:stop', (evt) => {
+guardedHandle(ipcMain, 'find:stop', (evt) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
   if (win) win.webContents.stopFindInPage('clearSelection');
   return { ok: true };
@@ -616,7 +632,7 @@ ipcMain.handle('find:stop', (evt) => {
 // Extra windows ("open chat in a new window")
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('window:new', () => {
+guardedHandle(ipcMain, 'window:new', () => {
   createWindow({ isPrimary: false });
   return { ok: true };
 });
@@ -650,12 +666,12 @@ function setLinuxAutostart(enabled) {
   fs.writeFileSync(autostartDesktopPath, contents, 'utf-8');
 }
 
-ipcMain.handle('app:get-login-item', () => {
+guardedHandle(ipcMain, 'app:get-login-item', () => {
   if (process.platform === 'linux') return { openAtLogin: getLinuxAutostart() };
   return { openAtLogin: app.getLoginItemSettings().openAtLogin };
 });
 
-ipcMain.handle('app:set-login-item', (_evt, openAtLogin) => {
+guardedHandle(ipcMain, 'app:set-login-item', (_evt, openAtLogin) => {
   if (process.platform === 'linux') setLinuxAutostart(!!openAtLogin);
   else app.setLoginItemSettings({ openAtLogin: !!openAtLogin });
   return { ok: true };
@@ -667,7 +683,7 @@ ipcMain.handle('app:set-login-item', (_evt, openAtLogin) => {
 // compares its latest release tag against the running version.
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('app:check-update', () => {
+guardedHandle(ipcMain, 'app:check-update', () => {
   return new Promise((resolve) => {
     let pkg;
     try {
@@ -718,35 +734,51 @@ ipcMain.handle('app:check-update', () => {
 // because it IS a real terminal).
 // ---------------------------------------------------------------------------
 
-ipcMain.handle('terminal:start', (evt, { id, mode, targetId, cwd, cols, rows }) => {
+guardedHandle(ipcMain, 'terminal:start', (evt, { id, mode, targetId, cwd, cols, rows }) => {
   const win = BrowserWindow.fromWebContents(evt.sender);
+  if (terminalOwners.has(id) || (mode === 'attach' && !targetId)) return { ok: false, error: 'Invalid terminal session.' };
   let args;
   if (mode === 'attach') args = ['attach', targetId];
   else if (mode === 'remote-control') args = ['--remote-control'];
   else args = [];
 
-  ptyManager.spawn(
-    id,
-    { command: CLAUDE_BIN, args, cwd: cwd || os.homedir(), cols, rows },
-    {
-      onData: (data) => win && !win.isDestroyed() && win.webContents.send('terminal:data', { id, data }),
-      onExit: (info) => win && !win.isDestroyed() && win.webContents.send('terminal:exit', { id, info }),
+  const record = terminalOwners.reserve(id, evt.sender, terminalId => ptyManager.kill(terminalId));
+  if (!record) return { ok: false, error: 'Invalid terminal session.' };
+  try {
+    const proc = ptyManager.spawn(
+      id,
+      { command: CLAUDE_BIN, args, cwd: cwd || os.homedir(), cols, rows },
+      {
+        onData: (data) => terminalOwners.current(record) && win && !win.isDestroyed() && win.webContents.send('terminal:data', { id, data }),
+        onExit: (info) => {
+          if (terminalOwners.release(record) && win && !win.isDestroyed()) win.webContents.send('terminal:exit', { id, info });
+        },
+      }
+    );
+    if (!proc) {
+      terminalOwners.release(record);
+      return { ok: false, error: 'Terminal process failed to start.' };
     }
-  );
-  return { ok: true };
+    return { ok: true };
+  } catch (err) {
+    if (terminalOwners.release(record)) ptyManager.kill(id);
+    return { ok: false, error: String(err.message || err) };
+  }
 });
 
-ipcMain.handle('terminal:write', (_evt, { id, data }) => {
+guardedHandle(ipcMain, 'terminal:write', (evt, { id, data }) => {
+  if (!terminalOwners.owns(id, evt.sender)) return { ok: false, error: 'Invalid terminal owner.' };
   ptyManager.write(id, data);
   return { ok: true };
 });
 
-ipcMain.handle('terminal:resize', (_evt, { id, cols, rows }) => {
+guardedHandle(ipcMain, 'terminal:resize', (evt, { id, cols, rows }) => {
+  if (!terminalOwners.owns(id, evt.sender)) return { ok: false, error: 'Invalid terminal owner.' };
   ptyManager.resize(id, cols, rows);
   return { ok: true };
 });
 
-ipcMain.handle('terminal:stop', (_evt, id) => {
-  ptyManager.kill(id);
+guardedHandle(ipcMain, 'terminal:stop', (evt, id) => {
+  if (!terminalOwners.stop(id, evt.sender)) return { ok: false, error: 'Invalid terminal owner.' };
   return { ok: true };
 });

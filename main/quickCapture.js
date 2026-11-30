@@ -8,6 +8,7 @@
 
 const { BrowserWindow, screen } = require('electron');
 const path = require('path');
+const { lockWindow } = require('./windowSecurity');
 
 const DEFAULT_QUICKCAPTURE_ACCELERATOR = 'Control+Alt+K';
 const WIDTH = 640;
@@ -36,6 +37,7 @@ function getOrCreatePopup() {
     },
   });
   popup.setAlwaysOnTop(true, 'screen-saver');
+  lockWindow(popup);
   popup.loadFile(path.join(__dirname, '..', 'renderer', 'quickcapture.html'));
   popup.on('blur', () => hideQuickCapture());
   popup.on('closed', () => {

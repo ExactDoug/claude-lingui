@@ -5,6 +5,7 @@ const fs = require('fs');
 const https = require('https');
 const { execFile } = require('child_process');
 
+const { lockWindow, openSafeExternal } = require('./windowSecurity');
 const { Store } = require('./store');
 const { SessionManager } = require('./claudeSession');
 const { AuthManager } = require('./authManager');
@@ -99,20 +100,8 @@ function createWindow({ isPrimary = false } = {}) {
   windows.add(win);
   if (isPrimary) primaryWindow = win;
 
+  lockWindow(win, { openExternal: url => openSafeExternal(shell, url) });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    // Never forward arbitrary OS protocol handlers to the external shell.
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol === 'https:' && parsed.hostname && !parsed.username && !parsed.password) {
-        void shell.openExternal(parsed.href).catch(() => console.error('Failed to open external URL.'));
-      }
-    } catch {
-      // Invalid URLs are denied too.
-    }
-    return { action: 'deny' };
-  });
 
   win.webContents.on('console-message', (_evt, level, message, line, sourceId) => {
     if (level >= 2) console.error(`[renderer] ${message} (${sourceId}:${line})`);
@@ -249,13 +238,7 @@ ipcMain.handle('fs:home-dir', () => os.homedir());
 // Only ever used for the https:// sign-in URL `claude auth login` prints —
 // reject anything else so renderer-side text can't be turned into an
 // arbitrary-scheme shell.openExternal call.
-ipcMain.handle('shell:open-external', (_evt, url) => {
-  if (typeof url === 'string' && /^https:\/\//i.test(url)) {
-    shell.openExternal(url);
-    return { ok: true };
-  }
-  return { ok: false, error: 'Refusing to open a non-https URL.' };
-});
+ipcMain.handle('shell:open-external', (_evt, url) => openSafeExternal(shell, url));
 
 ipcMain.handle('shell:open-path', async (_evt, filePath) => {
   const err = await shell.openPath(filePath);
@@ -605,6 +588,7 @@ ipcMain.handle('preview:open', (_evt, { title, html }) => {
       sandbox: true,
     },
   });
+  lockWindow(win);
   win.setMenuBarVisibility(false);
   win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(String(html || '')));
   return { ok: true };

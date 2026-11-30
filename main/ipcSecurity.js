@@ -42,7 +42,7 @@ function json(value) {
   return walk(value, 0);
 }
 const shape = schema => v => object(v) && Object.keys(v).every(k => Object.hasOwn(schema,k)) && Object.entries(schema).every(([k, check]) => check(v[k]));
-const mode = oneOf('ask','default','acceptEdits','plan','bypassPermissions');
+const mode = oneOf('ask','default','acceptEdits','plan');
 const attachment = shape({ kind: oneOf('image','pdf','text'), mediaType: optional(nonempty), name: optional(nonempty), textContent: optional(text), base64Data: optional(v => str(v, 48 * 1024 * 1024)) });
 const MAX_ATTACHMENT_TOTAL = 128 * 1024 * 1024;
 const attachmentSize = a => object(a) ? (typeof a.base64Data === 'string' ? a.base64Data.length : 0) + (typeof a.textContent === 'string' ? a.textContent.length : 0) : 0;

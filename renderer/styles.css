@@ -640,13 +640,6 @@ textarea { font-family: inherit; }
 .diff-line.remove { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .diff-line.remove .diff-marker { color: var(--danger); }
 
-.tool-preview-btn {
-  align-self: flex-start;
-  padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border);
-  background: var(--bg-elevated); color: var(--accent); font-size: 12px; font-weight: 500;
-  cursor: pointer;
-}
-.tool-preview-btn:hover { border-color: var(--accent); }
 
 .cloud-notice {
   max-width: 780px; margin: 0 auto; padding: 0 24px 6px;

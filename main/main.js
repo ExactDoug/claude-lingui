@@ -588,29 +588,6 @@ guardedHandle(ipcMain, 'tools:agents-remove', (_evt, id) => cliTools.agents.remo
 guardedHandle(ipcMain, 'tools:project-sessions', (_evt, cwd) => cliTools.listProjectSessions(cwd));
 
 // ---------------------------------------------------------------------------
-// Live HTML preview — a separate, unsandboxed-by-CSP window (see the
-// renderer-side comment on openPreview for why this isn't an in-app iframe).
-// ---------------------------------------------------------------------------
-
-guardedHandle(ipcMain, 'preview:open', (_evt, { title, html }) => {
-  const win = new BrowserWindow({
-    width: 900,
-    height: 700,
-    title: title || 'Preview',
-    icon: ICON_PATH,
-    webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-    },
-  });
-  lockWindow(win);
-  win.setMenuBarVisibility(false);
-  win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(String(html || '')));
-  return { ok: true };
-});
-
-// ---------------------------------------------------------------------------
 // In-chat find — thin wrapper over Chromium's own find-in-page, scoped to
 // whichever window's renderer asked (each chat view lives in one window).
 // ---------------------------------------------------------------------------

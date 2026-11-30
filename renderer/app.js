@@ -224,20 +224,6 @@ function renderDiffInto(container, oldText, newText) {
   }
 }
 
-/**
- * Opens generated HTML in its own native window rather than an in-app
- * iframe — this app's CSP (no 'unsafe-inline' scripts) would otherwise
- * apply to a same-document iframe/data: preview too (data: navigations
- * inherit the initiating document's CSP), silently breaking any inline
- * `<script>` in the previewed page. A separate BrowserWindow is a fresh,
- * unrelated navigation with no inherited policy — same trust boundary as
- * opening a local HTML file in a browser tab — and main.js still runs it
- * with nodeIntegration off and the OS sandbox on.
- */
-function openPreview(title, htmlContent) {
-  window.lingui.openPreview(title, htmlContent);
-}
-
 /** Builds (or refreshes) the DOM node for a single block. */
 function renderBlockNode(block) {
   // 'user' blocks are created once in appendBlockToDom and never re-rendered
@@ -342,11 +328,6 @@ function renderBlockNode(block) {
       const text = block.resultText.length > 6000 ? block.resultText.slice(0, 6000) + '\n…(truncated)' : block.resultText;
       resultEl.appendChild(document.createTextNode(text));
     }
-
-    const previewBtn = node.querySelector('.tool-preview-btn');
-    const isHtmlWrite = block.name === 'Write' && block.input && typeof block.input.file_path === 'string' && /\.html?$/i.test(block.input.file_path) && typeof block.input.content === 'string';
-    previewBtn.hidden = !isHtmlWrite;
-    if (isHtmlWrite) previewBtn.onclick = () => openPreview(baseName(block.input.file_path), block.input.content);
 
     const fileActionsEl = node.querySelector('.tool-file-actions');
     const filePath = block.input && typeof block.input.file_path === 'string' ? block.input.file_path : null;

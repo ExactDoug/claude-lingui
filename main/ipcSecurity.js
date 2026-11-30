@@ -72,7 +72,6 @@ add('fs:revert-edit', shape({ filePath: absolute, oldString: text, newString: v 
 add('dialog:export-chat', shape({ defaultName: nonempty, markdown: text }));
 add('tools:mcp-add', shape({ name: arg, json: v => { try { return text(v) && object(JSON.parse(v)) && json(JSON.parse(v)); } catch { return false; } }, scope: optional(oneOf('local','user','project')) }));
 add('tools:mcp-remove tools:plugin-enable tools:plugin-disable tools:agents-stop tools:agents-remove', arg);
-add('preview:open', shape({ title: optional(nonempty), html: text }));
 add('find:start', shape({ text, forward: bool, findNext: bool }));
 add('app:set-login-item', bool);
 add('terminal:start', shape({ id, mode: oneOf('attach','remote-control','interactive'), targetId: optional(arg), cwd: optional(absolute), cols: int, rows: int }));
